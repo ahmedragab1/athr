@@ -668,6 +668,19 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         buildAyahLegend(view.findViewById(R.id.action_legend),
                 row != null ? row.tajweed : "");
 
+        // أسباب النزول: only shown when this ayah actually has a report
+        final List<Asbab> asbab = db.asbab(sura, ayah);
+        TextView asbabAction = view.findViewById(R.id.action_asbab);
+        if (asbab.isEmpty()) {
+            asbabAction.setVisibility(View.GONE);
+        } else {
+            asbabAction.setVisibility(View.VISIBLE);
+            asbabAction.setOnClickListener(v -> {
+                dialog.dismiss();
+                showAsbab(sura, ayah, asbab);
+            });
+        }
+
         view.findViewById(R.id.action_tafsir).setOnClickListener(v -> {
             dialog.dismiss();
             showTafsir(sura, ayah);
@@ -737,6 +750,79 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     }
 
     // ---------------------------------------------------------------- tafsir
+
+    /**
+     * The occasions of revelation for one ayah, every report the database holds for it,
+     * each under the name of the book that reports it. These are long passages with
+     * sanads, so the body scrolls and is never cut: the sheet is capped at a share of
+     * the screen height and everything beyond it is reached by scrolling.
+     */
+    private void showAsbab(int sura, int ayah, List<Asbab> reports) {
+        if (reports == null || reports.isEmpty()) {
+            return;
+        }
+        View view = LayoutInflater.from(this).inflate(R.layout.dialog_asbab, null);
+        BottomSheetDialog dialog = new BottomSheetDialog(this);
+        dialog.setContentView(view);
+
+        ((TextView) view.findViewById(R.id.asbab_ref))
+                .setText("سورة " + db.suraName(sura) + " · الآية " + arabic(ayah));
+
+        float density = getResources().getDisplayMetrics().density;
+        int ink = androidx.core.content.res.ResourcesCompat.getColor(
+                getResources(), R.color.ink, null);
+        int green = androidx.core.content.res.ResourcesCompat.getColor(
+                getResources(), R.color.green_dark, null);
+
+        LinearLayout body = view.findViewById(R.id.asbab_body);
+        for (Asbab report : reports) {
+            TextView book = new TextView(this);
+            LinearLayout.LayoutParams bookParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (body.getChildCount() > 0) {
+                bookParams.topMargin = Math.round(18 * density);
+            }
+            book.setLayoutParams(bookParams);
+            book.setText(report.bookName);
+            book.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            book.setTextColor(green);
+            book.setTypeface(Typeface.DEFAULT_BOLD);
+            body.addView(book);
+
+            TextView text = new TextView(this);
+            LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            textParams.topMargin = Math.round(6 * density);
+            text.setLayoutParams(textParams);
+            text.setText(report.text);
+            text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            text.setTextColor(ink);
+            // sanads run long; a little extra leading keeps them readable at this size
+            text.setLineSpacing(Math.round(6 * density), 1.12f);
+            body.addView(text);
+        }
+
+        // cap the scrolling body so the title and the drag handle stay on screen
+        ScrollView scroll = view.findViewById(R.id.asbab_scroll);
+        int width = getResources().getDisplayMetrics().widthPixels - Math.round(32 * density);
+        body.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int cap = Math.round(getResources().getDisplayMetrics().heightPixels * 0.62f);
+        int floor = Math.round(140 * density);
+        ViewGroup.LayoutParams scrollParams = scroll.getLayoutParams();
+        scrollParams.height = Math.max(floor, Math.min(body.getMeasuredHeight(), cap));
+        scroll.setLayoutParams(scrollParams);
+
+        dialog.setOnShowListener(d -> {
+            View sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+            if (sheet != null) {
+                BottomSheetBehavior<View> behavior = BottomSheetBehavior.from(sheet);
+                behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+                behavior.setSkipCollapsed(true);
+            }
+        });
+        dialog.show();
+    }
 
     private void showTafsir(int sura, int ayah) {
         if (tafsirSources.isEmpty()) {
@@ -1057,6 +1143,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         int page;
         boolean sajda;
         String tajweed;
+        String text;
+    }
+
+    /** One sabab al-nuzul report for an ayah, as one book tells it. */
+    static class Asbab {
+        int bookId;
+        String bookName;
         String text;
     }
 
@@ -1741,7 +1834,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         private final Context context;
 
         DbHelper(Context context) {
-            super(context, "quran.db", null, 2);
+            super(context, "quran.db", null, 3);
             this.context = context;
         }
 
@@ -1769,6 +1862,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             database.execSQL("CREATE TABLE page (id INTEGER PRIMARY KEY, juz INTEGER NOT NULL,"
                     + " first_sura INTEGER NOT NULL, last_sura INTEGER NOT NULL,"
                     + " first_ayah INTEGER NOT NULL, slots TEXT NOT NULL)");
+            createAsbab(database);
             seed(database);
         }
 
@@ -1782,6 +1876,75 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         + " first_ayah INTEGER NOT NULL, slots TEXT NOT NULL)");
                 seedPages(database);
             }
+            if (oldVersion < 3) {
+                createAsbab(database);
+                seedAsbab(database);
+            }
+        }
+
+        /** أسباب النزول: one row per report, several books may report the same ayah. */
+        private void createAsbab(SQLiteDatabase database) {
+            database.execSQL("CREATE TABLE IF NOT EXISTS asbab (surah INTEGER NOT NULL,"
+                    + " ayah INTEGER NOT NULL, book_id INTEGER NOT NULL, book_name TEXT NOT NULL,"
+                    + " text TEXT NOT NULL)");
+            database.execSQL("CREATE INDEX IF NOT EXISTS index_asbab_surah_ayah ON asbab(surah, ayah)");
+        }
+
+        /**
+         * Loads seed/asbab.jsonl.gz when the build carries it. The asset is optional: a
+         * build without it simply has no occasions of revelation, and the ayah sheet
+         * hides the entry instead of showing an empty panel.
+         */
+        private void seedAsbab(SQLiteDatabase database) {
+            if (!assetExists("seed/asbab.jsonl.gz")) {
+                return;
+            }
+            database.beginTransaction();
+            try {
+                try (BufferedReader reader = openGzip("seed/asbab.jsonl.gz")) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        if (line.isEmpty()) {
+                            continue;
+                        }
+                        // one report per line, either an object or a five-field array:
+                        // surah, ayah, book_id, book_name, text
+                        try {
+                            ContentValues values = new ContentValues();
+                            if (line.charAt(0) == '{') {
+                                JSONObject row = new JSONObject(line);
+                                values.put("surah", row.getInt("surah"));
+                                values.put("ayah", row.getInt("ayah"));
+                                values.put("book_id", row.getInt("book_id"));
+                                values.put("book_name", row.getString("book_name"));
+                                values.put("text", row.getString("text"));
+                            } else {
+                                JSONArray row = new JSONArray(line);
+                                values.put("surah", row.getInt(0));
+                                values.put("ayah", row.getInt(1));
+                                values.put("book_id", row.getInt(2));
+                                values.put("book_name", row.getString(3));
+                                values.put("text", row.getString(4));
+                            }
+                            database.insert("asbab", null, values);
+                        } catch (Exception badRow) {
+                            // a malformed line must not take the whole reader down
+                            Log.w(TAG, "asbab row skipped: " + badRow.getMessage());
+                        }
+                    }
+                }
+                database.setTransactionSuccessful();
+            } finally {
+                database.endTransaction();
+            }
+        }
+
+        private boolean assetExists(String path) {
+            try (java.io.InputStream in = context.getAssets().open(path)) {
+                return in != null;
+            } catch (IOException missing) {
+                return false;
+            }
         }
 
         private void seed(SQLiteDatabase database) {
@@ -1792,6 +1955,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 seedClasses(database);
                 seedSources(database);
                 seedPages(database);
+                seedAsbab(database);
                 database.setTransactionSuccessful();
             } finally {
                 database.endTransaction();
@@ -1992,6 +2156,24 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 }
             }
             return null;
+        }
+
+        /** Every report filed under this ayah, الواحدي first. */
+        List<Asbab> asbab(int sura, int ayah) {
+            List<Asbab> out = new ArrayList<>();
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT book_id, book_name, text FROM asbab WHERE surah = ? AND ayah = ?"
+                            + " ORDER BY book_id, book_name",
+                    new String[]{String.valueOf(sura), String.valueOf(ayah)})) {
+                while (cursor.moveToNext()) {
+                    Asbab item = new Asbab();
+                    item.bookId = cursor.getInt(0);
+                    item.bookName = cursor.getString(1);
+                    item.text = cursor.getString(2);
+                    out.add(item);
+                }
+            }
+            return out;
         }
 
         Ayah ayahById(int id) {
