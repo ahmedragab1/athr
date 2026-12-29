@@ -484,11 +484,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             if (y < top || y > top + child.getHeight()) {
                 continue;
             }
-            if (!(child instanceof TextView) || !(child.getTag() instanceof PageAdapter.Line)) {
+            if (!(child instanceof TextView) || !(child.getTag() instanceof PageAdapter.VH.Line)) {
                 return false;
             }
             TextView row = (TextView) child;
-            PageAdapter.Line line = (PageAdapter.Line) child.getTag();
+            PageAdapter.VH.Line line = (PageAdapter.VH.Line) child.getTag();
             Layout layout = row.getLayout();
             if (layout == null || line.words == null || line.words.length == 0) {
                 return false;
@@ -581,11 +581,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 continue;
             }
             Object tag = child.getTag();
-            if (!(tag instanceof PageAdapter.Line)) {
+            if (!(tag instanceof PageAdapter.VH.Line)) {
                 Log.d(TAG, "tap: line " + i + " carries no ayah ranges");
                 return false;
             }
-            int[][] ranges = ((PageAdapter.Line) tag).ranges;
+            int[][] ranges = ((PageAdapter.VH.Line) tag).ranges;
             if (!(child instanceof TextView)) {
                 return false;
             }
@@ -1388,7 +1388,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
         @Override
         public void onBindViewHolder(@NonNull VH holder, int position) {
-            holder.bind(db.page(position + 1), colors, typeface, actions);
+            holder.bind(db.page(position + 1), colors, typeface, actions, db, ayahWordCache);
         }
 
         @Override
@@ -1417,7 +1417,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 footerNext = view.findViewById(R.id.page_next);
             }
 
-            void bind(PageData data, Map<Integer, Integer> colors, Typeface typeface, PageActions actions) {
+            void bind(PageData data, Map<Integer, Integer> colors, Typeface typeface,
+                      PageActions actions, DbHelper db, Map<String, String[]> wordCache) {
                 if (data == null) {
                     return;
                 }
@@ -1465,7 +1466,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     if ("t".equals(kind)) {
                         Line line = buildLine(slot.optString(1), slot.optString(2),
                                 slot.optJSONArray(3), slot.optJSONArray(4), colors, medallion, sizePx,
-                                db, ayahWordCache);
+                                db, wordCache);
                         row.setTypeface(typeface);
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                         row.setText(line.text);
@@ -1684,7 +1685,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
             /** The text lines carry their ayah ranges; headers and the basmala do not. */
             private static TextView textRow(View child) {
-                if (!(child instanceof TextView) || !(child.getTag() instanceof PageAdapter.Line)) {
+                if (!(child instanceof TextView) || !(child.getTag() instanceof Line)) {
                     return null;
                 }
                 return (TextView) child;
@@ -2237,6 +2238,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             if (!assetExists("seed/word_meaning.jsonl.gz")) {
                 return;
             }
+            // a retry after a failed read starts from a clean table, so a step that runs
+            // twice cannot duplicate rows
+            database.delete("word_meaning", null, null);
             database.beginTransaction();
             try {
                 try (BufferedReader reader = openGzip("seed/word_meaning.jsonl.gz")) {
@@ -2279,6 +2283,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             if (!assetExists("seed/asbab.jsonl.gz")) {
                 return;
             }
+            // a retry after a failed read starts from a clean table, so a step that runs
+            // twice cannot duplicate rows
+            database.delete("asbab", null, null);
             database.beginTransaction();
             try {
                 try (BufferedReader reader = openGzip("seed/asbab.jsonl.gz")) {
