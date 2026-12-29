@@ -142,6 +142,199 @@ def disjoint_segments(spans, text_len):
 
 # --------------------------------------------------------------------------- #
 
+import re
+
+LETTER_RE = re.compile(r'[\u0620-\u064A\u066E-\u06D3\u06FA-\u06FF\u0750-\u077F\u08A0-\u08FF]')
+
+
+def _token_ranges(text):
+    """Word ranges of an ayah, gluing a token that carries no letter (a waqf sign,
+    a rub-el-hizb mark) onto its neighbour so the count matches the mushaf words."""
+    raw = [(m.start(), m.end()) for m in re.finditer(r'\S+', text)]
+    out = []
+    pending = None
+    for s, e in raw:
+        piece = text[s:e]
+        if not LETTER_RE.search(piece):
+            if out:
+                out[-1] = (out[-1][0], e)
+            else:
+                pending = (s, e) if pending is None else (pending[0], e)
+            continue
+        if pending is not None:
+            out.append((pending[0], e))
+            pending = None
+        else:
+            out.append((s, e))
+    if pending is not None:
+        if out:
+            out[-1] = (out[-1][0], pending[1])
+        else:
+            out.append(pending)
+    return out
+
+
+def build_pages(mushaf, edition, annotations, rule_class, out_path, note):
+    """One row per mushaf page: 15 slots, each a header, a basmala, a text line or empty.
+
+    The line breaks come from mushaf-hafs.json (line_starts, the printed lines of
+    the KFGQPC Hafs mushaf). A sura that begins on a page takes two slots, the
+    sura name and its basmala; pages where a sura has no basmala take one.
+    """
+    words = mushaf["words"]
+    ast = mushaf["ayah_starts"]
+    ps = mushaf["page_starts"]
+    ls = mushaf["line_starts"]
+    js = mushaf["juz_starts"]
+    suras = mushaf["surahs"]
+    starts = ast + [len(words)]
+
+    ayah_keys = []
+    for s in suras:
+        for a in range(1, s["ayah_count"] + 1):
+            ayah_keys.append((s["number"], a))
+    sura_first_word = [starts[s["first_ayah"]] for s in suras]
+    sura_name = {s["number"]: s["name_ar"] for s in suras}
+    sura_basmala = {s["number"]: bool(s["has_basmalah"]) for s in suras}
+
+    token_cache = {}
+    span_cache = {}
+
+    def tokens_of(ai):
+        if ai in token_cache:
+            return token_cache[ai]
+        su, ay = ayah_keys[ai]
+        text = edition["%d:%d" % (su, ay)].strip()
+        toks = _token_ranges(text)
+        n = starts[ai + 1] - starts[ai]
+        if len(toks) != n:
+            if len(toks) > n:
+                while len(toks) > n and len(toks) > 1:
+                    k = min(range(len(toks) - 1),
+                            key=lambda i: (toks[i][1] - toks[i][0]) + (toks[i + 1][1] - toks[i + 1][0]))
+                    toks[k:k + 2] = [(toks[k][0], toks[k + 1][1])]
+            else:
+                while len(toks) < n and toks:
+                    k = max(range(len(toks)), key=lambda i: toks[i][1] - toks[i][0])
+                    s0, e0 = toks[k]
+                    mid = s0 + max(1, (e0 - s0) // 2)
+                    toks[k:k + 1] = [(s0, mid), (mid, e0)]
+            note("ayah %d:%d: %d tokens for %d mushaf words, aligned approximately" % (su, ay, len(toks), n))
+        token_cache[ai] = (text, toks)
+        return token_cache[ai]
+
+    def spans_of(ai):
+        if ai in span_cache:
+            return span_cache[ai]
+        su, ay = ayah_keys[ai]
+        text, _ = tokens_of(ai)
+        n = len(text)
+        out = []
+        for sp in annotations["spans"].get("%d:%d" % (su, ay), []):
+            start, end = sp[0], sp[1]
+            if len(sp) == 5:
+                start, end = sp[3], sp[4]
+            cls = rule_class.get(annotations["ruleIds"][sp[2]])
+            if cls is None or not (0 <= start < end <= n):
+                continue
+            out.append((start, end, cls))
+        out.sort()
+        span_cache[ai] = out
+        return out
+
+    def build_line(w0, w1):
+        parts = []
+        meta = []
+        offset = 0
+        for wi in range(w0, w1):
+            ai = bisect.bisect_right(ast, wi) - 1
+            ti = wi - starts[ai]
+            text, toks = tokens_of(ai)
+            if ti >= len(toks):
+                continue
+            cs, ce = toks[ti]
+            piece = text[cs:ce]
+            parts.append(piece)
+            meta.append((ai, cs, ce, offset, len(piece), ti, len(toks)))
+            offset += len(piece) + 1
+
+        line_text = " ".join(parts)
+
+        spans = []
+        for ai, cs, ce, loff, ln, ti, total in meta:
+            for ss, se, cls in spans_of(ai):
+                a = max(ss, cs)
+                b = min(se, ce)
+                if b > a:
+                    spans.append((loff + (a - cs), loff + (b - cs), cls))
+        spans.sort()
+        merged = []
+        for sp in spans:
+            if merged and merged[-1][2] == sp[2] and merged[-1][1] == sp[0]:
+                merged[-1] = (merged[-1][0], sp[1], sp[2])
+            else:
+                merged.append(sp)
+
+        segments = []
+        badges = []
+        for ai, cs, ce, loff, ln, ti, total in meta:
+            su, ay = ayah_keys[ai]
+            if segments and segments[-1][2] == su and segments[-1][3] == ay:
+                segments[-1][1] = loff + ln
+            else:
+                segments.append([loff, loff + ln, su, ay])
+            if ti == total - 1:
+                badges.append([su, ay, loff + ln])
+
+        return ["t", line_text, ";".join("%d,%d,%d" % sp for sp in merged), segments, badges]
+
+    rows = []
+    line_counts = {}
+    for page in range(1, 605):
+        pstart = ps[page - 1]
+        pend = ps[page] if page < 604 else len(words)
+        li = bisect.bisect_left(ls, pstart)
+        lj = bisect.bisect_left(ls, pend)
+        line_ranges = []
+        for k in range(li, lj):
+            end = ls[k + 1] if k + 1 < len(ls) else pend
+            line_ranges.append((ls[k], min(end, pend)))
+
+        starts_here = [(sura_first_word[i], suras[i]["number"])
+                       for i in range(len(suras)) if pstart <= sura_first_word[i] < pend]
+        free = 15 - len(line_ranges)
+        slots = []
+        pending = list(starts_here)
+        for w0, w1 in line_ranges:
+            while pending and pending[0][0] == w0:
+                _, number = pending.pop(0)
+                if number != 1 and sura_basmala.get(number, True) and free >= 2:
+                    slots.append(["h", sura_name[number]])
+                    slots.append(["b"])
+                    free -= 2
+                elif free >= 1:
+                    slots.append(["h", sura_name[number]])
+                    free -= 1
+            slots.append(build_line(w0, w1))
+        while free > 0:
+            slots.append(["e"])
+            free -= 1
+        slots = slots[:15]
+        while len(slots) < 15:
+            slots.append(["e"])
+        line_counts[len([s for s in slots if s[0] == "t"])] = line_counts.get(len([s for s in slots if s[0] == "t"]), 0) + 1
+
+        juz = bisect.bisect_right(js, pstart)
+        first_sura = ayah_keys[bisect.bisect_right(ast, pstart) - 1][0]
+        last_sura = ayah_keys[bisect.bisect_right(ast, pend - 1) - 1][0]
+        rows.append([page, juz, first_sura, last_sura, slots])
+
+    size = gz_lines(out_path, rows)
+    note("pages: %d rows, %.1f MB, text lines per page %s"
+         % (len(rows), size / 1e6, dict(sorted(line_counts.items()))))
+    return size
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skip-tafsir", action="store_true", help="do not rebuild the tafsir packs")
@@ -287,6 +480,10 @@ def main():
             if got < 6236:
                 note("%s: %d of 6236 ayahs have text" % (sid, got))
 
+    # ---- mushaf pages ------------------------------------------------------
+    pages_bytes = build_pages(mushaf, edition, annotations, rule_class,
+                              os.path.join(ASSETS, "seed", "pages.jsonl.gz"), note)
+
     # ---- report -----------------------------------------------------------
     print("suras                %d" % len(sura_rows))
     print("ayahs                %d" % len(ayah_rows))
@@ -296,6 +493,7 @@ def main():
     print("sajda ayahs          %d" % len(sajda_ayah_index))
     print("seed sizes           " + ", ".join("%s %.1f MB" % (k, v / 1e6) for k, v in sizes.items()))
     print("tafsir packs         %.1f MB" % (tafsir_bytes / 1e6))
+    print("page seed            %.1f MB" % (pages_bytes / 1e6))
     print("font                 %s" % FONT_OUT)
     if problems:
         print("\nnotes:")

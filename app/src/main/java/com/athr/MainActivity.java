@@ -10,8 +10,16 @@ import android.content.res.Resources;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.os.Build;
+import android.text.Layout;
+import android.text.TextPaint;
+import android.text.style.ReplacementSpan;
+import android.util.TypedValue;
+import android.view.MotionEvent;
 import android.os.Bundle;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -33,6 +41,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.res.ResourcesCompat;
 import androidx.recyclerview.widget.DividerItemDecoration;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.PagerSnapHelper;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.bottomnavigation.BottomNavigationView;
@@ -72,7 +81,7 @@ import java.util.zip.GZIPInputStream;
  * in assets/seed on first launch; the six tafsirs stay in assets/tafsir/ as one
  * gzip pack per sura and are read on demand.
  */
-public class MainActivity extends AppCompatActivity implements AyahActions {
+public class MainActivity extends AppCompatActivity implements AyahActions, PageActions {
 
     private static final String BASMALA = "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ";
     private static final int AYAH_COUNT = 6236;
@@ -95,7 +104,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
 
     private AyahAdapter currentAdapter;
     private int currentSura = 0;
+    private int currentPage = 1;
     private int lastSavedAyah = -1;
+    private int lastSavedPage = -1;
 
     // ------------------------------------------------------------------ life
 
@@ -220,7 +231,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
         view.findViewById(R.id.aya_tafsir).setOnClickListener(v -> showTafsir(dailyAyah.sura, dailyAyah.ayah));
         view.findViewById(R.id.aya_listen).setOnClickListener(v -> comingSoon("الاستماع"));
         view.findViewById(R.id.aya_save).setOnClickListener(v -> {
-            boolean saved = db.toggleBookmark(dailyAyah.sura, dailyAyah.ayah);
+            boolean saved = db.toggleBookmark(dailyAyah.sura, dailyAyah.ayah, 0);
             toast(saved ? "حُفظت الآية في العلامات" : "أُزيلت الآية من العلامات");
         });
 
@@ -307,73 +318,136 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
     }
 
     private void showReader(int sura, int targetAyah) {
-        currentSura = sura;
-        lastSavedAyah = -1;
+        Ayah ayah = db.ayah(sura, targetAyah);
+        showPage(ayah != null ? ayah.page : 1);
+    }
+
+    // ------------------------------------------------------------ page mode
+
+    private void showPage(int page) {
+        if (page < 1) {
+            page = 1;
+        }
+        if (page > 604) {
+            page = 604;
+        }
+        currentPage = page;
+        lastSavedPage = -1;
 
         View view = inflate(R.layout.screen_reader);
-        ((TextView) view.findViewById(R.id.reader_title)).setText("سورة " + db.suraName(sura));
+        ((TextView) view.findViewById(R.id.reader_title)).setText("المصحف · صفحة " + arabic(page));
         view.findViewById(R.id.reader_back).setOnClickListener(v -> showSuraList());
-
-        LinearLayout legend = view.findViewById(R.id.legend_row);
-        buildLegend(legend);
-
-        List<Ayah> ayahs = new ArrayList<>();
-        Sura suraRow = db.sura(sura);
-        if (suraRow != null && suraRow.hasBasmalah && sura != 1) {
-            Ayah header = new Ayah();
-            header.sura = sura;
-            header.ayah = 0;
-            header.text = BASMALA;
-            header.tajweed = "";
-            ayahs.add(header);
-        }
-        ayahs.addAll(db.ayahs(sura));
-        Set<Integer> bookmarked = db.bookmarkedAyahs(sura);
+        buildLegend(view.findViewById(R.id.legend_row));
 
         RecyclerView list = view.findViewById(R.id.ayah_list);
-        LinearLayoutManager manager = new LinearLayoutManager(this);
+        LinearLayoutManager manager = new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false);
         list.setLayoutManager(manager);
-        currentAdapter = new AyahAdapter(ayahs, bookmarked, tajweedColors, quranTypeface, this);
-        list.setAdapter(currentAdapter);
+        PageAdapter adapter = new PageAdapter(db, tajweedColors, quranTypeface, this, list);
+        list.setAdapter(adapter);
+        PagerSnapHelper snap = new PagerSnapHelper();
+        snap.attachToRecyclerView(list);
+        manager.scrollToPositionWithOffset(page - 1, 0);
 
-        int scrollTo = 0;
-        for (int i = 0; i < ayahs.size(); i++) {
-            if (ayahs.get(i).ayah == targetAyah) {
-                scrollTo = i;
-                break;
-            }
-        }
-        manager.scrollToPositionWithOffset(scrollTo, 0);
+        final TextView prev = view.findViewById(R.id.reader_prev);
+        final TextView next = view.findViewById(R.id.reader_next);
+        final TextView position = view.findViewById(R.id.reader_position);
+        prev.setText("السابقة");
+        next.setText("التالية");
+        position.setText(arabic(page) + " / ٦٠٤");
+        prev.setOnClickListener(v -> list.smoothScrollToPosition(Math.max(0, currentPage - 2)));
+        next.setOnClickListener(v -> list.smoothScrollToPosition(Math.min(603, currentPage)));
 
-        final List<Ayah> data = ayahs;
         list.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
-            public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-                int position = manager.findFirstVisibleItemPosition();
-                if (position >= 0 && position < data.size()) {
-                    Ayah visible = data.get(position);
-                    if (visible.ayah > 0) {
-                        savePosition(visible.sura, visible.ayah);
+            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    View snapped = snap.findSnapView(manager);
+                    if (snapped != null) {
+                        int shown = manager.getPosition(snapped) + 1;
+                        if (shown != currentPage) {
+                            currentPage = shown;
+                            position.setText(arabic(shown) + " / ٦٠٤");
+                            savePage(shown);
+                        }
                     }
                 }
             }
         });
 
-        TextView prev = view.findViewById(R.id.reader_prev);
-        TextView next = view.findViewById(R.id.reader_next);
-        TextView position = view.findViewById(R.id.reader_position);
-        position.setText(arabic(sura) + " / ١١٤");
-
-        prev.setAlpha(sura > 1 ? 1f : 0.4f);
-        next.setAlpha(sura < 114 ? 1f : 0.4f);
-        prev.setOnClickListener(v -> {
-            if (sura > 1) showReader(sura - 1, 1);
-        });
-        next.setOnClickListener(v -> {
-            if (sura < 114) showReader(sura + 1, 1);
-        });
-
+        savePage(page);
         setScreen(view);
+    }
+
+    private void savePage(int page) {
+        if (page == lastSavedPage) {
+            return;
+        }
+        lastSavedPage = page;
+        Ayah first = db.firstAyahOfPage(page);
+        if (first != null) {
+            db.saveReadingState(first.sura, first.ayah, page);
+        }
+    }
+
+    /** The ayah under the finger, with its own actions. */
+    @Override
+    public void onAyahTapped(int sura, int ayah) {
+        showAyahActions(sura, ayah);
+    }
+
+    @Override
+    public void onPageNavigate(int page) {
+        if (page < 1 || page > 604) {
+            return;
+        }
+        showPage(page);
+    }
+
+    private void showAyahActions(int sura, int ayah) {
+        View view = LayoutInflater.from(this).inflate(R.layout.dialog_ayah_actions, null);
+        BottomSheetDialog dialog = new BottomSheetDialog(this);
+        dialog.setContentView(view);
+
+        Ayah row = db.ayah(sura, ayah);
+        ((TextView) view.findViewById(R.id.action_ref))
+                .setText("سورة " + db.suraName(sura) + " · الآية " + arabic(ayah));
+        TextView preview = view.findViewById(R.id.action_text);
+        preview.setTypeface(quranTypeface);
+        if (row != null) {
+            preview.setText(Tajweed.colorize(row.text, row.tajweed, tajweedColors));
+        }
+
+        view.findViewById(R.id.action_tafsir).setOnClickListener(v -> {
+            dialog.dismiss();
+            showTafsir(sura, ayah);
+        });
+        view.findViewById(R.id.action_listen).setOnClickListener(v -> {
+            dialog.dismiss();
+            comingSoon("الاستماع");
+        });
+        view.findViewById(R.id.action_save).setOnClickListener(v -> {
+            boolean saved = db.toggleBookmark(sura, ayah, 0);
+            dialog.dismiss();
+            toast(saved ? "حُفظت الآية في العلامات" : "أُزيلت الآية من العلامات");
+        });
+        view.findViewById(R.id.action_mark).setOnClickListener(v -> {
+            boolean marked = db.toggleBookmark(sura, ayah, 1);
+            dialog.dismiss();
+            toast(marked ? "أُضيفت علامة للمراجعة" : "أُزيلت علامة المراجعة");
+        });
+        view.findViewById(R.id.action_copy).setOnClickListener(v -> {
+            dialog.dismiss();
+            if (row != null) {
+                onCopy(row);
+            }
+        });
+        view.findViewById(R.id.action_share).setOnClickListener(v -> {
+            dialog.dismiss();
+            if (row != null) {
+                onShare(row);
+            }
+        });
+        dialog.show();
     }
 
     private void buildLegend(LinearLayout legend) {
@@ -612,7 +686,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
 
     @Override
     public void onToggleBookmark(Ayah ayah, int position) {
-        boolean saved = db.toggleBookmark(ayah.sura, ayah.ayah);
+        boolean saved = db.toggleBookmark(ayah.sura, ayah.ayah, 0);
         if (currentAdapter != null) {
             currentAdapter.setBookmarked(ayah.ayah, saved);
             currentAdapter.notifyItemChanged(position);
@@ -646,7 +720,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
             return;
         }
         lastSavedAyah = ayah;
-        db.saveReadingState(sura, ayah);
+        db.saveReadingState(sura, ayah, 0);
     }
 
     private void comingSoon(String label) {
@@ -745,6 +819,302 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
         String nameAr;
     }
 
+    // ------------------------------------------------------------- page rows
+
+    static class PageAdapter extends RecyclerView.Adapter<PageAdapter.VH> {
+
+        private final DbHelper db;
+        private final Map<Integer, Integer> colors;
+        private final Typeface typeface;
+        private final PageActions actions;
+
+        PageAdapter(DbHelper db, Map<Integer, Integer> colors, Typeface typeface,
+                    PageActions actions, RecyclerView list) {
+            this.db = db;
+            this.colors = colors;
+            this.typeface = typeface;
+            this.actions = actions;
+        }
+
+        @NonNull
+        @Override
+        public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            View view = LayoutInflater.from(parent.getContext())
+                    .inflate(R.layout.item_page, parent, false);
+            return new VH(view);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH holder, int position) {
+            holder.bind(db.page(position + 1), colors, typeface, actions);
+        }
+
+        @Override
+        public int getItemCount() {
+            return 604;
+        }
+
+        static class VH extends RecyclerView.ViewHolder {
+
+            private final TextView juz;
+            private final TextView sura;
+            private final LinearLayout lines;
+            private final TextView footerPage;
+            private final TextView footerPrev;
+            private final TextView footerNext;
+
+            VH(View view) {
+                super(view);
+                juz = view.findViewById(R.id.page_juz);
+                sura = view.findViewById(R.id.page_sura);
+                lines = view.findViewById(R.id.page_lines);
+                footerPage = view.findViewById(R.id.page_number);
+                footerPrev = view.findViewById(R.id.page_prev);
+                footerNext = view.findViewById(R.id.page_next);
+            }
+
+            void bind(PageData data, Map<Integer, Integer> colors, Typeface typeface, PageActions actions) {
+                if (data == null) {
+                    return;
+                }
+                Context context = itemView.getContext();
+                float density = context.getResources().getDisplayMetrics().density;
+
+                juz.setText("الجزء " + MainActivity.arabic(data.juz));
+                sura.setText(data.suraName);
+                footerPage.setText(MainActivity.arabic(data.page));
+                footerPrev.setOnClickListener(v -> actions.onPageNavigate(data.page - 1));
+                footerNext.setOnClickListener(v -> actions.onPageNavigate(data.page + 1));
+
+                JSONArray slots;
+                try {
+                    slots = new JSONArray(data.slotsJson);
+                } catch (Exception broken) {
+                    return;
+                }
+
+                int width = context.getResources().getDisplayMetrics().widthPixels - Math.round(26 * density);
+
+                TextPaint measure = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+                measure.setTypeface(typeface);
+                measure.setTextSize(100f);
+                float scale = Float.MAX_VALUE;
+                for (int i = 0; i < slots.length(); i++) {
+                    JSONArray slot = slots.optJSONArray(i);
+                    if (slot == null || !"t".equals(slot.optString(0))) {
+                        continue;
+                    }
+                    float measured = measure.measureText(slot.optString(1));
+                    if (measured > 0) {
+                        scale = Math.min(scale, width / measured);
+                    }
+                }
+                float sizePx = 100f * (scale == Float.MAX_VALUE ? 0.18f : scale);
+                sizePx = Math.max(11f * density, Math.min(sizePx, 23f * density));
+
+                int ink = androidx.core.content.res.ResourcesCompat.getColor(
+                        context.getResources(), R.color.ink, null);
+                int gold = androidx.core.content.res.ResourcesCompat.getColor(
+                        context.getResources(), R.color.gold, null);
+
+                lines.removeAllViews();
+                for (int i = 0; i < slots.length(); i++) {
+                    JSONArray slot = slots.optJSONArray(i);
+                    String kind = slot == null ? "e" : slot.optString(0);
+                    TextView row = new TextView(context);
+                    row.setLayoutParams(new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                    row.setGravity(android.view.Gravity.CENTER);
+                    row.setSingleLine(true);
+                    row.setIncludeFontPadding(false);
+                    row.setTextColor(ink);
+
+                    if ("t".equals(kind)) {
+                        JSONArray segments = slot.optJSONArray(3);
+                        row.setTypeface(typeface);
+                        row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            row.setJustificationMode(TextView.JUSTIFICATION_MODE_INTER_WORD);
+                        }
+                        row.setText(lineText(slot.optString(1), slot.optString(2),
+                                slot.optJSONArray(4), colors, gold, sizePx));
+                        attachTap(row, segments, actions);
+                    } else if ("h".equals(kind)) {
+                        row.setText("سورة " + slot.optString(1));
+                        row.setTypeface(typeface, Typeface.BOLD);
+                        row.setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f * density);
+                        row.setTextColor(gold);
+                    } else if ("b".equals(kind)) {
+                        row.setTypeface(typeface);
+                        row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx * 0.85f);
+                        row.setText(BASMALA);
+                    }
+                    lines.addView(row);
+                }
+            }
+
+            /** Colours the line and drops an ayah badge where each ayah ends. */
+            private static CharSequence lineText(String text, String packed, JSONArray badges,
+                                                 Map<Integer, Integer> colors, int badgeColor, float sizePx) {
+                int badgeCount = badges == null ? 0 : badges.length();
+                int[] ends = new int[badgeCount];
+                int[] numbers = new int[badgeCount];
+                int[] at = new int[badgeCount];
+                for (int i = 0; i < badgeCount; i++) {
+                    ends[i] = -1;
+                }
+
+                StringBuilder builder = new StringBuilder(text.length() + badgeCount * 2);
+                int previous = 0;
+                int placed = 0;
+                for (int i = 0; i < badgeCount; i++) {
+                    JSONArray badge = badges.optJSONArray(i);
+                    int end = badge.optInt(2);
+                    if (end < previous || end > text.length()) {
+                        continue;
+                    }
+                    builder.append(text, previous, end);
+                    at[placed] = builder.length();
+                    ends[placed] = end;
+                    numbers[placed] = badge.optInt(1);
+                    placed++;
+                    builder.append('\u2009');
+                    previous = end;
+                }
+                builder.append(text, previous, text.length());
+
+                SpannableString out = new SpannableString(builder.toString());
+                if (!packed.isEmpty() && !colors.isEmpty()) {
+                    for (String segment : packed.split(";")) {
+                        String[] fields = segment.split(",");
+                        if (fields.length != 3) {
+                            continue;
+                        }
+                        int start;
+                        int end;
+                        int classId;
+                        try {
+                            start = Integer.parseInt(fields[0]);
+                            end = Integer.parseInt(fields[1]);
+                            classId = Integer.parseInt(fields[2]);
+                        } catch (NumberFormatException bad) {
+                            continue;
+                        }
+                        Integer color = colors.get(classId);
+                        if (color == null) {
+                            continue;
+                        }
+                        int from = start + shiftFor(start, ends, placed);
+                        int to = end + shiftFor(end, ends, placed);
+                        if (to > from && to <= out.length()) {
+                            out.setSpan(new ForegroundColorSpan(color), from, to,
+                                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        }
+                    }
+                }
+                for (int i = 0; i < placed; i++) {
+                    out.setSpan(new AyahBadgeSpan(MainActivity.arabic(numbers[i]), badgeColor, sizePx),
+                            at[i], at[i] + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                return out;
+            }
+
+            private static int shiftFor(int offset, int[] ends, int count) {
+                int shift = 0;
+                for (int i = 0; i < count; i++) {
+                    if (ends[i] >= 0 && ends[i] <= offset) {
+                        shift++;
+                    }
+                }
+                return shift;
+            }
+
+            /** Taps map through the line layout to the ayah under the finger. */
+            private static void attachTap(TextView row, JSONArray segments, PageActions actions) {
+                if (segments == null) {
+                    return;
+                }
+                final int[][] ranges = new int[segments.length()][4];
+                for (int i = 0; i < segments.length(); i++) {
+                    JSONArray segment = segments.optJSONArray(i);
+                    if (segment == null || segment.length() < 4) {
+                        ranges[i][0] = -1;
+                        continue;
+                    }
+                    ranges[i][0] = segment.optInt(0);
+                    ranges[i][1] = segment.optInt(1);
+                    ranges[i][2] = segment.optInt(2);
+                    ranges[i][3] = segment.optInt(3);
+                }
+                row.setOnTouchListener((view, event) -> {
+                    if (event.getAction() != MotionEvent.ACTION_UP) {
+                        return false;
+                    }
+                    Layout layout = ((TextView) view).getLayout();
+                    if (layout == null) {
+                        return false;
+                    }
+                    int offset = layout.getOffsetForHorizontal(0, event.getX());
+                    for (int[] range : ranges) {
+                        if (range[0] >= 0 && offset >= range[0] && offset <= range[1]) {
+                            actions.onAyahTapped(range[2], range[3]);
+                            return true;
+                        }
+                    }
+                    return false;
+                });
+            }
+        }
+    }
+
+    /** The ayah number, drawn as a small ring at the end of the ayah. */
+    static class AyahBadgeSpan extends ReplacementSpan {
+
+        private final String label;
+        private final int color;
+        private final float diameter;
+
+        AyahBadgeSpan(String label, int color, float diameter) {
+            this.label = label;
+            this.color = color;
+            this.diameter = diameter;
+        }
+
+        @Override
+        public int getSize(@NonNull Paint paint, CharSequence text, int start, int end,
+                           Paint.FontMetricsInt metrics) {
+            return Math.round(diameter);
+        }
+
+        @Override
+        public void draw(@NonNull Canvas canvas, CharSequence text, int start, int end,
+                         float x, int top, int y, int bottom, @NonNull Paint paint) {
+            float radius = diameter / 2f;
+            float centerY = (top + bottom) / 2f;
+            Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ring.setStyle(Paint.Style.STROKE);
+            ring.setStrokeWidth(Math.max(2f, diameter * 0.06f));
+            ring.setColor(color);
+            canvas.drawCircle(x + radius, centerY, radius - ring.getStrokeWidth(), ring);
+
+            Paint digits = new Paint(Paint.ANTI_ALIAS_FLAG);
+            digits.setColor(color);
+            digits.setTextSize(diameter * 0.45f);
+            digits.setTextAlign(Paint.Align.CENTER);
+            digits.setTypeface(paint.getTypeface());
+            canvas.drawText(label, x + radius, centerY + diameter * 0.16f, digits);
+        }
+    }
+
+    static class PageData {
+        int page;
+        int juz;
+        int firstSura;
+        int lastSura;
+        String suraName;
+        String slotsJson;
+    }
+
     static class ReadingState {
         int sura = 1;
         int ayah = 1;
@@ -830,7 +1200,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
         private final Context context;
 
         DbHelper(Context context) {
-            super(context, "quran.db", null, 1);
+            super(context, "quran.db", null, 2);
             this.context = context;
         }
 
@@ -850,16 +1220,27 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
             database.execSQL("CREATE TABLE tafsir_source (id TEXT PRIMARY KEY, name_ar TEXT NOT NULL,"
                     + " name_en TEXT NOT NULL, author_ar TEXT NOT NULL, sort_order INTEGER NOT NULL)");
             database.execSQL("CREATE TABLE bookmark (id INTEGER PRIMARY KEY AUTOINCREMENT,"
-                    + " sura INTEGER NOT NULL, ayah INTEGER NOT NULL, created_at INTEGER NOT NULL)");
-            database.execSQL("CREATE UNIQUE INDEX index_bookmark_sura_ayah ON bookmark(sura, ayah)");
+                    + " sura INTEGER NOT NULL, ayah INTEGER NOT NULL, kind INTEGER NOT NULL DEFAULT 0,"
+                    + " created_at INTEGER NOT NULL)");
+            database.execSQL("CREATE UNIQUE INDEX index_bookmark_sura_ayah ON bookmark(sura, ayah, kind)");
             database.execSQL("CREATE TABLE reading_state (id INTEGER PRIMARY KEY, sura INTEGER NOT NULL,"
-                    + " ayah INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
+                    + " ayah INTEGER NOT NULL, page INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)");
+            database.execSQL("CREATE TABLE page (id INTEGER PRIMARY KEY, juz INTEGER NOT NULL,"
+                    + " first_sura INTEGER NOT NULL, last_sura INTEGER NOT NULL,"
+                    + " first_ayah INTEGER NOT NULL, slots TEXT NOT NULL)");
             seed(database);
         }
 
         @Override
         public void onUpgrade(SQLiteDatabase database, int oldVersion, int newVersion) {
-            // version 1 is the only schema so far
+            if (oldVersion < 2) {
+                database.execSQL("ALTER TABLE bookmark ADD COLUMN kind INTEGER NOT NULL DEFAULT 0");
+                database.execSQL("ALTER TABLE reading_state ADD COLUMN page INTEGER NOT NULL DEFAULT 1");
+                database.execSQL("CREATE TABLE IF NOT EXISTS page (id INTEGER PRIMARY KEY, juz INTEGER NOT NULL,"
+                        + " first_sura INTEGER NOT NULL, last_sura INTEGER NOT NULL,"
+                        + " first_ayah INTEGER NOT NULL, slots TEXT NOT NULL)");
+                seedPages(database);
+            }
         }
 
         private void seed(SQLiteDatabase database) {
@@ -869,6 +1250,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
                 seedAyahs(database);
                 seedClasses(database);
                 seedSources(database);
+                seedPages(database);
                 database.setTransactionSuccessful();
             } finally {
                 database.endTransaction();
@@ -943,6 +1325,40 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
             } catch (Exception e) {
                 throw new IllegalStateException("seed/tajweed_classes.jsonl.gz: " + e.getMessage(), e);
             }
+        }
+
+        private void seedPages(SQLiteDatabase database) {
+            try (BufferedReader reader = openGzip("seed/pages.jsonl.gz")) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (line.isEmpty()) {
+                        continue;
+                    }
+                    JSONArray row = new JSONArray(line);
+                    ContentValues values = new ContentValues();
+                    values.put("id", row.getInt(0));
+                    values.put("juz", row.getInt(1));
+                    values.put("first_sura", row.getInt(2));
+                    values.put("last_sura", row.getInt(3));
+                    int page = row.getInt(0);
+                    values.put("first_ayah", firstAyahOfPageFromSeed(page));
+                    values.put("slots", row.getJSONArray(4).toString());
+                    database.insertWithOnConflict("page", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+                }
+            } catch (Exception e) {
+                throw new IllegalStateException("seed/pages.jsonl.gz: " + e.getMessage(), e);
+            }
+        }
+
+        private int firstAyahOfPageFromSeed(int page) {
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT id FROM ayah WHERE page = ? ORDER BY id LIMIT 1",
+                    new String[]{String.valueOf(page)})) {
+                if (cursor.moveToFirst()) {
+                    return cursor.getInt(0);
+                }
+            }
+            return 1;
         }
 
         private void seedSources(SQLiteDatabase database) {
@@ -1089,6 +1505,37 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
             return out;
         }
 
+        PageData page(int page) {
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT p.id, p.juz, p.first_sura, p.last_sura, p.slots, s.name_ar"
+                            + " FROM page p JOIN sura s ON s.id = p.first_sura WHERE p.id = ?",
+                    new String[]{String.valueOf(page)})) {
+                if (cursor.moveToFirst()) {
+                    PageData data = new PageData();
+                    data.page = cursor.getInt(0);
+                    data.juz = cursor.getInt(1);
+                    data.firstSura = cursor.getInt(2);
+                    data.lastSura = cursor.getInt(3);
+                    data.slotsJson = cursor.getString(4);
+                    data.suraName = cursor.getString(5);
+                    return data;
+                }
+            }
+            return null;
+        }
+
+        Ayah firstAyahOfPage(int page) {
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT id, sura, ayah, juz, hizb, page, sajda, tajweed, text FROM ayah"
+                            + " WHERE page = ? ORDER BY id LIMIT 1",
+                    new String[]{String.valueOf(page)})) {
+                if (cursor.moveToFirst()) {
+                    return readAyah(cursor);
+                }
+            }
+            return null;
+        }
+
         ReadingState readingState() {
             ReadingState state = new ReadingState();
             try (Cursor cursor = getReadableDatabase().rawQuery(
@@ -1101,11 +1548,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
             return state;
         }
 
-        void saveReadingState(int sura, int ayah) {
+        void saveReadingState(int sura, int ayah, int page) {
             ContentValues values = new ContentValues();
             values.put("id", 1);
             values.put("sura", sura);
             values.put("ayah", ayah);
+            values.put("page", page);
             values.put("updated_at", System.currentTimeMillis());
             getWritableDatabase().insertWithOnConflict("reading_state", null, values,
                     SQLiteDatabase.CONFLICT_REPLACE);
@@ -1114,7 +1562,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
         Set<Integer> bookmarkedAyahs(int sura) {
             Set<Integer> out = new HashSet<>();
             try (Cursor cursor = getReadableDatabase().rawQuery(
-                    "SELECT ayah FROM bookmark WHERE sura = ?", new String[]{String.valueOf(sura)})) {
+                    "SELECT ayah FROM bookmark WHERE sura = ? AND kind = 0",
+                    new String[]{String.valueOf(sura)})) {
                 while (cursor.moveToNext()) {
                     out.add(cursor.getInt(0));
                 }
@@ -1122,20 +1571,21 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
             return out;
         }
 
-        boolean toggleBookmark(int sura, int ayah) {
+        boolean toggleBookmark(int sura, int ayah, int kind) {
             SQLiteDatabase database = getWritableDatabase();
             try (Cursor cursor = database.rawQuery(
-                    "SELECT id FROM bookmark WHERE sura = ? AND ayah = ?",
-                    new String[]{String.valueOf(sura), String.valueOf(ayah)})) {
+                    "SELECT id FROM bookmark WHERE sura = ? AND ayah = ? AND kind = ?",
+                    new String[]{String.valueOf(sura), String.valueOf(ayah), String.valueOf(kind)})) {
                 if (cursor.moveToFirst()) {
-                    database.delete("bookmark", "sura = ? AND ayah = ?",
-                            new String[]{String.valueOf(sura), String.valueOf(ayah)});
+                    database.delete("bookmark", "sura = ? AND ayah = ? AND kind = ?",
+                            new String[]{String.valueOf(sura), String.valueOf(ayah), String.valueOf(kind)});
                     return false;
                 }
             }
             ContentValues values = new ContentValues();
             values.put("sura", sura);
             values.put("ayah", ayah);
+            values.put("kind", kind);
             values.put("created_at", System.currentTimeMillis());
             database.insertWithOnConflict("bookmark", null, values, SQLiteDatabase.CONFLICT_REPLACE);
             return true;
@@ -1335,4 +1785,11 @@ interface AyahActions {
     void onCopy(MainActivity.Ayah a);
 
     void onShare(MainActivity.Ayah a);
+}
+
+/** Page-level callbacks: an ayah was tapped, or the footer asked for another page. */
+interface PageActions {
+    void onAyahTapped(int sura, int ayah);
+
+    void onPageNavigate(int page);
 }

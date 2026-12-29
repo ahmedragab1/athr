@@ -42,4 +42,11 @@
         <item name="android:textColor">@color/green_mid</item>
         <item name="android:padding">8dp</item>
     </style>
+
+    <style name="Athr.Action" parent="TextAppearance.Material3.LabelLarge">
+        <item name="android:gravity">center</item>
+        <item name="android:padding">12dp</item>
+        <item name="android:textColor">@color/green_mid</item>
+        <item name="android:textSize">13sp</item>
+    </style>
 </resources>
