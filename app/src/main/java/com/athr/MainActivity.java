@@ -2015,6 +2015,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     }
                 }
                 database.setTransactionSuccessful();
+            } catch (IOException e) {
+                // the file could not be read to the end; leave the step unrecorded so the
+                // next launch reads it again
+                Log.e(TAG, "seed/asbab.jsonl.gz: " + e.getMessage(), e);
             } finally {
                 database.endTransaction();
             }
