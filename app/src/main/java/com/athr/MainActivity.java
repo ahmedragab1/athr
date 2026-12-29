@@ -193,7 +193,24 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         bottomNav.getMenu().findItem(id).setChecked(true);
     }
 
+    private void enterFullScreen() {
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        bottomNav.setVisibility(View.GONE);
+    }
+
+    private void exitFullScreen() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        bottomNav.setVisibility(View.VISIBLE);
+    }
+
     private void showHome() {
+        exitFullScreen();
         View view = inflate(R.layout.screen_home);
         view.setId(R.id.home_root);
 
@@ -262,6 +279,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     }
 
     private void showSuraList() {
+        exitFullScreen();
         View view = inflate(R.layout.screen_list);
         ((TextView) view.findViewById(R.id.list_title)).setText("المصحف");
         view.findViewById(R.id.list_back).setOnClickListener(v -> showHome());
@@ -282,6 +300,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     }
 
     private void showBookmarks() {
+        exitFullScreen();
         View view = inflate(R.layout.screen_list);
         ((TextView) view.findViewById(R.id.list_title)).setText("العلامات");
         view.findViewById(R.id.list_back).setOnClickListener(v -> showHome());
@@ -333,11 +352,16 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
         currentPage = page;
         lastSavedPage = -1;
+        enterFullScreen();
 
         View view = inflate(R.layout.screen_reader);
-        ((TextView) view.findViewById(R.id.reader_title)).setText("المصحف · صفحة " + arabic(page));
+        ((TextView) view.findViewById(R.id.reader_title)).setText("المصحف");
         view.findViewById(R.id.reader_back).setOnClickListener(v -> showSuraList());
-        buildLegend(view.findViewById(R.id.legend_row));
+        // the printed page carries no colour legend; the colours speak for themselves
+        View legend = view.findViewById(R.id.legend_row);
+        if (legend != null && legend.getParent() instanceof View) {
+            ((View) legend.getParent()).setVisibility(View.GONE);
+        }
 
         RecyclerView list = view.findViewById(R.id.ayah_list);
         LinearLayoutManager manager = new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false);
@@ -632,6 +656,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     // ----------------------------------------------------------------- about
 
     private void showAbout() {
+        exitFullScreen();
         View view = inflate(R.layout.screen_about);
         view.findViewById(R.id.about_back).setOnClickListener(v -> showHome());
         LinearLayout content = view.findViewById(R.id.about_content);
@@ -882,7 +907,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
                 juz.setText("الجزء " + MainActivity.arabic(data.juz));
                 sura.setText(data.suraName);
-                footerPage.setText(MainActivity.arabic(data.page));
+                footerPage.setText(MainActivity.arabic(data.page) + " / ٦٠٤");
                 footerPrev.setOnClickListener(v -> actions.onPageNavigate(data.page - 1));
                 footerNext.setOnClickListener(v -> actions.onPageNavigate(data.page + 1));
 
@@ -910,12 +935,14 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     }
                 }
                 float sizePx = 100f * (scale == Float.MAX_VALUE ? 0.18f : scale);
-                sizePx = Math.max(11f * density, Math.min(sizePx, 23f * density));
+                sizePx = Math.max(10f * density, Math.min(sizePx, 23f * density));
 
                 int ink = androidx.core.content.res.ResourcesCompat.getColor(
                         context.getResources(), R.color.ink, null);
                 int gold = androidx.core.content.res.ResourcesCompat.getColor(
                         context.getResources(), R.color.gold, null);
+
+                measure.setTextSize(sizePx);
 
                 lines.removeAllViews();
                 for (int i = 0; i < slots.length(); i++) {
@@ -930,23 +957,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     row.setTextColor(ink);
 
                     if ("t".equals(kind)) {
-                        JSONArray segments = slot.optJSONArray(3);
+                        Line line = buildLine(slot.optString(1), slot.optString(2),
+                                slot.optJSONArray(3), slot.optJSONArray(4), colors, gold, sizePx);
                         row.setTypeface(typeface);
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
-                        if (Build.VERSION.SDK_INT >= 26) {
-                            // Called by reflection: some on-device toolchains compile against an
-                            // android.jar that predates TextView.JUSTIFICATION_MODE_INTER_WORD,
-                            // which turns the direct call into a compile error.
-                            try {
-                                TextView.class.getMethod("setJustificationMode", int.class)
-                                        .invoke(row, 1);
-                            } catch (Throwable ignored) {
-                                // older runtime: the line stays right-aligned instead
-                            }
-                        }
-                        row.setText(lineText(slot.optString(1), slot.optString(2),
-                                slot.optJSONArray(4), colors, gold, sizePx));
-                        attachTap(row, segments, actions);
+                        row.setText(line.text);
+                        justify(row, line.text.toString(), measure, width, sizePx);
+                        attachTap(row, line.ranges, actions);
                     } else if ("h".equals(kind)) {
                         row.setText("سورة " + slot.optString(1));
                         row.setTypeface(typeface, Typeface.BOLD);
@@ -961,9 +978,38 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 }
             }
 
-            /** Colours the line and drops an ayah badge where each ayah ends. */
-            private static CharSequence lineText(String text, String packed, JSONArray badges,
-                                                 Map<Integer, Integer> colors, int badgeColor, float sizePx) {
+            /**
+             * Stretches a line to the page width by spreading the slack over the
+             * letters, so every line ends flush and no single word gap balloons.
+             */
+            private static void justify(TextView row, String text, TextPaint measure,
+                                        int width, float sizePx) {
+                if (text.length() < 2) {
+                    return;
+                }
+                float natural = measure.measureText(text);
+                float slack = width - natural;
+                if (slack <= 0) {
+                    return;
+                }
+                float perGap = slack / (text.length() - 1);
+                row.setLetterSpacing(perGap / sizePx);
+            }
+
+            /** The coloured line plus the ayah ranges in the rendered string. */
+            static class Line {
+                CharSequence text;
+                int[][] ranges;
+            }
+
+            /**
+             * Colours the line, drops an ayah medallion where each ayah ends, and
+             * reports the ayah ranges in rendered coordinates so a tap can be
+             * resolved to the ayah under the finger.
+             */
+            static Line buildLine(String text, String packed, JSONArray segments, JSONArray badges,
+                                  Map<Integer, Integer> colors, int badgeColor, float sizePx) {
+                Line out = new Line();
                 int badgeCount = badges == null ? 0 : badges.length();
                 int[] ends = new int[badgeCount];
                 int[] numbers = new int[badgeCount];
@@ -991,7 +1037,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 }
                 builder.append(text, previous, text.length());
 
-                SpannableString out = new SpannableString(builder.toString());
+                SpannableString spannable = new SpannableString(builder.toString());
                 if (!packed.isEmpty() && !colors.isEmpty()) {
                     for (String segment : packed.split(";")) {
                         String[] fields = segment.split(",");
@@ -1012,18 +1058,40 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         if (color == null) {
                             continue;
                         }
-                        int from = start + shiftFor(start, ends, placed);
-                        int to = end + shiftFor(end, ends, placed);
-                        if (to > from && to <= out.length()) {
-                            out.setSpan(new ForegroundColorSpan(color), from, to,
+                        int safeStart = Tajweed.snapStart(text, start);
+                        int safeEnd = Tajweed.snapEnd(text, end);
+                        int from = safeStart + shiftFor(safeStart, ends, placed);
+                        int to = safeEnd + shiftFor(safeEnd, ends, placed);
+                        if (to > from && to <= spannable.length()) {
+                            spannable.setSpan(new ForegroundColorSpan(color), from, to,
                                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         }
                     }
                 }
                 for (int i = 0; i < placed; i++) {
-                    out.setSpan(new AyahBadgeSpan(MainActivity.arabic(numbers[i]), badgeColor, sizePx),
+                    spannable.setSpan(new AyahMedallionSpan(MainActivity.arabic(numbers[i]), badgeColor,
+                                    sizePx * 1.35f),
                             at[i], at[i] + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
+
+                out.text = spannable;
+                int count = segments == null ? 0 : segments.length();
+                int[][] ranges = new int[count][];
+                int filled = 0;
+                for (int i = 0; i < count; i++) {
+                    JSONArray segment = segments.optJSONArray(i);
+                    if (segment == null || segment.length() < 4) {
+                        continue;
+                    }
+                    int from = segment.optInt(0) + shiftFor(segment.optInt(0), ends, placed);
+                    int to = segment.optInt(1) + shiftFor(segment.optInt(1), ends, placed) - 1;
+                    if (to < from) {
+                        continue;
+                    }
+                    ranges[filled++] = new int[]{from, to, segment.optInt(2), segment.optInt(3)};
+                }
+                out.ranges = new int[filled][];
+                System.arraycopy(ranges, 0, out.ranges, 0, filled);
                 return out;
             }
 
@@ -1037,52 +1105,48 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 return shift;
             }
 
-            /** Taps map through the line layout to the ayah under the finger. */
-            private static void attachTap(TextView row, JSONArray segments, PageActions actions) {
-                if (segments == null) {
+            /**
+             * A tap resolves to the ayah under the finger. The listener consumes
+             * ACTION_DOWN so the TextView keeps the gesture (a view that returns
+             * false on DOWN never sees the UP); a drag is taken away by the pager
+             * before it can be mistaken for a tap.
+             */
+            private static void attachTap(TextView row, final int[][] ranges, final PageActions actions) {
+                if (ranges == null || ranges.length == 0) {
                     return;
                 }
-                final int[][] ranges = new int[segments.length()][4];
-                for (int i = 0; i < segments.length(); i++) {
-                    JSONArray segment = segments.optJSONArray(i);
-                    if (segment == null || segment.length() < 4) {
-                        ranges[i][0] = -1;
-                        continue;
-                    }
-                    ranges[i][0] = segment.optInt(0);
-                    ranges[i][1] = segment.optInt(1);
-                    ranges[i][2] = segment.optInt(2);
-                    ranges[i][3] = segment.optInt(3);
-                }
                 row.setOnTouchListener((view, event) -> {
+                    if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                        return true;
+                    }
                     if (event.getAction() != MotionEvent.ACTION_UP) {
-                        return false;
+                        return true;
                     }
                     Layout layout = ((TextView) view).getLayout();
                     if (layout == null) {
-                        return false;
+                        return true;
                     }
                     int offset = layout.getOffsetForHorizontal(0, event.getX());
                     for (int[] range : ranges) {
-                        if (range[0] >= 0 && offset >= range[0] && offset <= range[1]) {
+                        if (offset >= range[0] && offset <= range[1]) {
                             actions.onAyahTapped(range[2], range[3]);
                             return true;
                         }
                     }
-                    return false;
+                    return true;
                 });
             }
         }
     }
 
     /** The ayah number, drawn as a small ring at the end of the ayah. */
-    static class AyahBadgeSpan extends ReplacementSpan {
+    static class AyahMedallionSpan extends ReplacementSpan {
 
         private final String label;
         private final int color;
         private final float diameter;
 
-        AyahBadgeSpan(String label, int color, float diameter) {
+        AyahMedallionSpan(String label, int color, float diameter) {
             this.label = label;
             this.color = color;
             this.diameter = diameter;
@@ -1098,19 +1162,36 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         public void draw(@NonNull Canvas canvas, CharSequence text, int start, int end,
                          float x, int top, int y, int bottom, @NonNull Paint paint) {
             float radius = diameter / 2f;
-            float centerY = (top + bottom) / 2f;
+            float cx = x + radius;
+            float cy = (top + bottom) / 2f;
+
             Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
             ring.setStyle(Paint.Style.STROKE);
-            ring.setStrokeWidth(Math.max(2f, diameter * 0.06f));
+            ring.setStrokeWidth(Math.max(1.5f, diameter * 0.045f));
             ring.setColor(color);
-            canvas.drawCircle(x + radius, centerY, radius - ring.getStrokeWidth(), ring);
+            canvas.drawCircle(cx, cy, radius - ring.getStrokeWidth(), ring);
+
+            // eight petals around the ring: the floral medallion of the printed page
+            Paint petal = new Paint(Paint.ANTI_ALIAS_FLAG);
+            petal.setStyle(Paint.Style.STROKE);
+            petal.setStrokeWidth(Math.max(1.2f, diameter * 0.035f));
+            petal.setColor(color);
+            float petalRadius = diameter * 0.115f;
+            float orbit = radius - petalRadius - ring.getStrokeWidth() * 0.4f;
+            for (int i = 0; i < 8; i++) {
+                double angle = Math.PI / 4 * i + Math.PI / 8;
+                canvas.drawCircle(cx + (float) (Math.cos(angle) * orbit),
+                        cy + (float) (Math.sin(angle) * orbit), petalRadius, petal);
+            }
+
+            canvas.drawCircle(cx, cy, radius * 0.62f, ring);
 
             Paint digits = new Paint(Paint.ANTI_ALIAS_FLAG);
             digits.setColor(color);
-            digits.setTextSize(diameter * 0.45f);
+            digits.setTextSize(diameter * 0.42f);
             digits.setTextAlign(Paint.Align.CENTER);
             digits.setTypeface(paint.getTypeface());
-            canvas.drawText(label, x + radius, centerY + diameter * 0.16f, digits);
+            canvas.drawText(label, cx, cy + diameter * 0.15f, digits);
         }
     }
 
@@ -1146,6 +1227,32 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
     static class Tajweed {
 
+        /**
+         * A mark must keep its base letter: a colour span that starts or ends
+         * between them makes Android draw the mark on its own, beside the letter.
+         * So every boundary is pushed out to the edge of the cluster it falls in.
+         */
+        static int snapStart(String text, int index) {
+            while (index > 0 && index < text.length() && isMark(text.charAt(index))) {
+                index--;
+            }
+            return index;
+        }
+
+        static int snapEnd(String text, int index) {
+            while (index < text.length() && isMark(text.charAt(index))) {
+                index++;
+            }
+            return index;
+        }
+
+        static boolean isMark(char c) {
+            int type = Character.getType(c);
+            return type == Character.NON_SPACING_MARK
+                    || type == Character.COMBINING_SPACING_MARK
+                    || type == Character.ENCLOSING_MARK;
+        }
+
         static CharSequence colorize(String text, String packed, Map<Integer, Integer> colors) {
             SpannableString spannable = new SpannableString(text);
             if (packed == null || packed.isEmpty() || colors.isEmpty()) {
@@ -1175,8 +1282,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 if (color == null || start < 0 || end >= indexMap.length) {
                     continue;
                 }
-                int from = indexMap[start];
-                int to = indexMap[end];
+                int from = indexMap[snapStart(text, start)];
+                int to = indexMap[snapEnd(text, end)];
                 if (to > from) {
                     spannable.setSpan(new ForegroundColorSpan(color), from, to,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
