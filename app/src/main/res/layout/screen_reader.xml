@@ -116,22 +116,22 @@
 </LinearLayout>
 
     <!-- The player is an overlay over the page's bottom edge, not a row in the flow: the
-         page keeps its size and its text size when the pill appears, and the reader's own
-         footer stays tappable underneath. Its bottom offset adds the footer's height when
-         the footer is visible, so it never covers it. -->
+         page keeps its size and its text size when the pill appears. It is only as wide as
+         its own content and centred, so the page's own footer (السابقة / number / التالية,
+         drawn inside the page item) keeps its ends outside the pill and tappable, and a tap
+         on the page beside the pill still reaches the page. The 38dp bottom offset clears
+         that footer: 10dp item padding + 1dp rule + 4dp footer padding + a 12sp line. -->
     <FrameLayout
         android:id="@+id/reader_player"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:layout_marginBottom="14dp"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="38dp"
         android:elevation="6dp"
         android:visibility="invisible">
 
         <LinearLayout
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_player_pill"
             android:elevation="8dp"
@@ -152,9 +152,10 @@
                 android:src="@drawable/ic_pause" />
 
             <LinearLayout
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="10dp"
                 android:gravity="center"
                 android:orientation="vertical">
 
@@ -162,6 +163,9 @@
                     android:id="@+id/player_ref"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:maxWidth="200dp"
                     android:textColor="@color/green_dark"
                     android:textSize="15sp"
                     android:textStyle="bold" />
@@ -171,6 +175,9 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:maxWidth="200dp"
                     android:textColor="@color/muted"
                     android:textSize="11sp" />
             </LinearLayout>

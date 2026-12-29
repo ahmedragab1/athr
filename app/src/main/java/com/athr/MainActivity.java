@@ -1313,15 +1313,17 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 barParent.requestLayout();
             }
         }
-        recitationBar.bringToFront();
         recitationRef.setText(db.suraName(playingSura) + " " + arabic(playingAyah));
         if (recitationReciter != null) {
             recitationReciter.setText(reciterName(chosenReciter));
         }
-        // clear the reader's footer when it is on screen, so the pill floats over the page
-        // and never over the footer
+        // The footer he sees (السابقة / number / التالية) is drawn inside the page item, not
+        // in reader_bottom, so its height cannot be read from the reader root. The pill
+        // clears it with a fixed offset: 10dp item padding + 1dp rule + 4dp footer padding
+        // + a 12sp line for the page number is about 30dp, and 38dp leaves a small gap at
+        // his density. reader_bottom is still added when it is ever shown again.
         float density = getResources().getDisplayMetrics().density;
-        int offset = Math.round(14 * density);
+        int offset = Math.round(38 * density);
         if (recitationFooter != null && recitationFooter.getVisibility() == View.VISIBLE) {
             offset += recitationFooter.getHeight();
         }
