@@ -553,13 +553,17 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 }
             }
         }
+        View window = legend.getParent() instanceof View ? (View) legend.getParent() : legend;
         if (order.isEmpty()) {
-            legend.setVisibility(View.GONE);
+            window.setVisibility(View.GONE);
             return;
         }
+        window.setVisibility(View.VISIBLE);
         legend.setVisibility(View.VISIBLE);
 
         float density = getResources().getDisplayMetrics().density;
+        int rowGap = Math.round(2 * density);
+        int rowHeight = 0;
         LinearLayout currentRow = null;
         int inRow = 0;
         for (Integer classId : order) {
@@ -576,8 +580,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             if (currentRow == null || inRow == 3) {
                 currentRow = new LinearLayout(this);
                 currentRow.setOrientation(LinearLayout.HORIZONTAL);
-                currentRow.setLayoutParams(new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (legend.getChildCount() > 0) {
+                    rowParams.topMargin = rowGap;
+                }
+                currentRow.setLayoutParams(rowParams);
                 legend.addView(currentRow);
                 inRow = 0;
             }
@@ -611,7 +619,22 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             chip.addView(label);
 
             currentRow.addView(chip);
+            if (rowHeight == 0) {
+                chip.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                rowHeight = chip.getMeasuredHeight();
+            }
             inRow++;
+        }
+
+        // At most two chip rows are visible; the rest scrolls. The height comes from
+        // the chip that was just measured, never from a fixed dp value, and an ayah
+        // with a single row keeps a single row of height instead of a half-empty box.
+        if (rowHeight > 0) {
+            int rows = Math.min(legend.getChildCount(), 2);
+            ViewGroup.LayoutParams params = window.getLayoutParams();
+            params.height = rowHeight * rows + rowGap * Math.max(0, rows - 1);
+            window.setLayoutParams(params);
         }
     }
 
@@ -1109,7 +1132,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     return;
                 }
 
-                int width = context.getResources().getDisplayMetrics().widthPixels - Math.round(26 * density);
+                // The text is laid out inside the frame, so the available width is the
+                // screen minus the root padding and the frame's border and padding.
+                View frame = itemView.findViewById(R.id.page_frame);
+                int horizontal = itemView.getPaddingLeft() + itemView.getPaddingRight()
+                        + frame.getPaddingLeft() + frame.getPaddingRight();
+                int width = context.getResources().getDisplayMetrics().widthPixels
+                        - horizontal - Math.round(4 * density);
 
                 TextPaint measure = new TextPaint(Paint.ANTI_ALIAS_FLAG);
                 measure.setTypeface(typeface);
