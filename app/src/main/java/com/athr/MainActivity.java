@@ -525,6 +525,96 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         showPage(page);
     }
 
+    /**
+     * Lists only the rules that actually occur in this ayah, in the order they
+     * first appear, each as a dot in the exact colour the letters use. The block
+     * stays hidden when the ayah carries no coloured rule.
+     */
+    private void buildAyahLegend(LinearLayout legend, String packed) {
+        if (legend == null) {
+            return;
+        }
+        legend.removeAllViews();
+        List<Integer> order = new ArrayList<>();
+        if (packed != null && !packed.isEmpty()) {
+            for (String segment : packed.split(";")) {
+                String[] fields = segment.split(",");
+                if (fields.length != 3) {
+                    continue;
+                }
+                int classId;
+                try {
+                    classId = Integer.parseInt(fields[2]);
+                } catch (NumberFormatException bad) {
+                    continue;
+                }
+                if (!order.contains(classId)) {
+                    order.add(classId);
+                }
+            }
+        }
+        if (order.isEmpty()) {
+            legend.setVisibility(View.GONE);
+            return;
+        }
+        legend.setVisibility(View.VISIBLE);
+
+        float density = getResources().getDisplayMetrics().density;
+        LinearLayout currentRow = null;
+        int inRow = 0;
+        for (Integer classId : order) {
+            TajweedClass item = null;
+            for (TajweedClass candidate : tajweedClasses) {
+                if (candidate.id == classId) {
+                    item = candidate;
+                    break;
+                }
+            }
+            if (item == null) {
+                continue;
+            }
+            if (currentRow == null || inRow == 3) {
+                currentRow = new LinearLayout(this);
+                currentRow.setOrientation(LinearLayout.HORIZONTAL);
+                currentRow.setLayoutParams(new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                legend.addView(currentRow);
+                inRow = 0;
+            }
+            LinearLayout chip = new LinearLayout(this);
+            LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            chip.setLayoutParams(chipParams);
+            chip.setOrientation(LinearLayout.HORIZONTAL);
+            chip.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+            View dot = new View(this);
+            LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(
+                    Math.round(9 * density), Math.round(9 * density));
+            dot.setLayoutParams(dotParams);
+            dot.setBackgroundResource(R.drawable.bg_sura_number);
+            Integer color = tajweedColors.get(classId);
+            if (color != null) {
+                dot.getBackground().setTint(color);
+            }
+            chip.addView(dot);
+
+            TextView label = new TextView(this);
+            LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            labelParams.setMargins(Math.round(6 * density), 0, 0, 0);
+            label.setLayoutParams(labelParams);
+            label.setText(item.nameAr);
+            label.setTextSize(11f);
+            label.setTextColor(androidx.core.content.res.ResourcesCompat.getColor(
+                    getResources(), R.color.muted, null));
+            chip.addView(label);
+
+            currentRow.addView(chip);
+            inRow++;
+        }
+    }
+
     private void showAyahActions(int sura, int ayah) {
         View view = LayoutInflater.from(this).inflate(R.layout.dialog_ayah_actions, null);
         BottomSheetDialog dialog = new BottomSheetDialog(this);
@@ -538,6 +628,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         if (row != null) {
             preview.setText(Tajweed.colorize(row.text, row.tajweed, tajweedColors));
         }
+
+        buildAyahLegend(view.findViewById(R.id.action_legend),
+                row != null ? row.tajweed : "");
 
         view.findViewById(R.id.action_tafsir).setOnClickListener(v -> {
             dialog.dismiss();
