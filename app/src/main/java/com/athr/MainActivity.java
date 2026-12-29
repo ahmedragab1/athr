@@ -63,6 +63,7 @@ import com.google.android.material.snackbar.Snackbar;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -422,6 +423,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     public void onLongPress(MotionEvent event) {
                         // a word gloss, never the ayah sheet: the detector does not report
                         // a single tap for a gesture it already reported as a long press
+                        Log.d(TAG, "long-press fired at " + event.getX() + "," + event.getY());
                         handleReaderLongPress(list, event.getX(), event.getY());
                     }
                 });
@@ -464,6 +466,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private boolean handleReaderLongPress(RecyclerView list, float x, float y) {
         View item = list.findChildViewUnder(x, y);
         if (item == null) {
+            Log.d(TAG, "long-press: no page under " + x + "," + y);
             return false;
         }
         View container = item.findViewById(R.id.page_lines);
@@ -485,22 +488,31 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 continue;
             }
             if (!(child instanceof TextView) || !(child.getTag() instanceof PageAdapter.VH.Line)) {
+                Log.d(TAG, "long-press: line " + i + " carries no line tag");
                 return false;
             }
             TextView row = (TextView) child;
             PageAdapter.VH.Line line = (PageAdapter.VH.Line) child.getTag();
             Layout layout = row.getLayout();
             if (layout == null || line.words == null || line.words.length == 0) {
+                Log.d(TAG, "long-press: line " + i + " has no word spans (layout="
+                        + (layout != null) + ", words=" + (line.words == null ? -1 : line.words.length) + ")");
                 return false;
             }
             float localX = x - (childLocation[0] - listLocation[0]);
             localX = Math.max(0f, Math.min(localX, Math.max(0, row.getWidth() - 1)));
             int offset = layout.getOffsetForHorizontal(0, localX);
+            Log.d(TAG, "long-press: line " + i + " offset=" + offset
+                    + " words=" + line.words.length);
             for (int[] word : line.words) {
                 if (offset < word[0] || offset > word[1]) {
                     continue;
                 }
+                Log.d(TAG, "long-press: word " + word[4] + " of " + word[2] + ":" + word[3]
+                        + " span=" + word[0] + ".." + word[1]);
                 WordMeaning meaning = db.wordMeaning(word[2], word[3], word[4]);
+                Log.d(TAG, "long-press: gloss "
+                        + (meaning == null ? "none" : "book " + meaning.bookId));
                 if (meaning == null) {
                     // no gloss for this word: show nothing at all
                     return true;
@@ -508,6 +520,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 showWordMeaning(list, row, childLocation, layout, word[0], word[1], meaning);
                 return true;
             }
+            Log.d(TAG, "long-press: no word span at offset " + offset);
             return false;
         }
         return false;
@@ -1209,22 +1222,42 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     // then the name without .gz, and decide by the gzip magic bytes rather than by
     // the file name.
     static BufferedReader openAssetReader(AssetManager assets, String assetPath) throws IOException {
-        byte[] data = readAsset(assets, assetPath);
-        if (data == null) {
-            String plain = assetPath.endsWith(".gz")
-                    ? assetPath.substring(0, assetPath.length() - 3)
-                    : assetPath;
-            data = readAsset(assets, plain);
+        InputStream raw = null;
+        for (String candidate : assetCandidates(assets, assetPath)) {
+            try {
+                raw = assets.open(candidate);
+                if (!candidate.equals(assetPath)) {
+                    Log.d(TAG, "asset " + assetPath + " opened as " + candidate);
+                }
+                break;
+            } catch (IOException missing) {
+                raw = null;
+            }
         }
-        if (data == null) {
+        if (raw == null) {
+            Log.w(TAG, "asset missing: " + assetPath);
             throw new FileNotFoundException(assetPath);
         }
-        if (data.length > 2 && (data[0] & 0xff) == 0x1f && (data[1] & 0xff) == 0x8b) {
-            return new BufferedReader(new InputStreamReader(
-                    new GZIPInputStream(new ByteArrayInputStream(data)), "UTF-8"));
-        }
+        BufferedInputStream in = new BufferedInputStream(raw, 8192);
+        in.mark(2);
+        int first = in.read();
+        int second = in.read();
+        in.reset();
+        boolean gzip = (first & 0xff) == 0x1f && (second & 0xff) == 0x8b;
         return new BufferedReader(new InputStreamReader(
-                new ByteArrayInputStream(data), "UTF-8"));
+                gzip ? new GZIPInputStream(in, 8192) : in, "UTF-8"));
+    }
+
+    /** Cheap existence check: opens the asset and closes it, without reading it. */
+    static boolean assetPresent(AssetManager assets, String path) {
+        for (String candidate : assetCandidates(assets, path)) {
+            try (InputStream in = assets.open(candidate)) {
+                return true;
+            } catch (IOException missing) {
+                // try the next candidate
+            }
+        }
+        return false;
     }
 
     /**
@@ -2234,10 +2267,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
          * Loads seed/word_meaning.jsonl.gz when the build carries it. Without the asset the
          * table stays empty and a long press simply shows nothing.
          */
-        private void seedWordMeaning(SQLiteDatabase database) {
+        private boolean seedWordMeaning(SQLiteDatabase database) {
             if (!assetExists("seed/word_meaning.jsonl.gz")) {
-                return;
+                Log.w(TAG, "no seed/word_meaning.jsonl.gz in this build");
+                return false;
             }
+            int rows = 0;
             // a retry after a failed read starts from a clean table, so a step that runs
             // twice cannot duplicate rows
             database.delete("word_meaning", null, null);
@@ -2261,6 +2296,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                             values.put("book_name", row.getString("book_name"));
                             database.insertWithOnConflict("word_meaning", null, values,
                                     SQLiteDatabase.CONFLICT_REPLACE);
+                            rows++;
                         } catch (Exception badRow) {
                             Log.w(TAG, "word meaning row skipped: " + badRow.getMessage());
                         }
@@ -2268,10 +2304,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 }
                 database.setTransactionSuccessful();
             } catch (IOException e) {
-                Log.e(TAG, "seed/word_meaning.jsonl.gz: " + e.getMessage(), e);
+                // unrecorded on purpose: the next launch reads it again
+                throw new IllegalStateException("seed/word_meaning.jsonl.gz: " + e.getMessage(), e);
             } finally {
                 database.endTransaction();
             }
+            Log.i(TAG, "word meanings seeded: " + rows + " rows");
+            return true;
         }
 
         /**
@@ -2279,13 +2318,15 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
          * build without it simply has no occasions of revelation, and the ayah sheet
          * hides the entry instead of showing an empty panel.
          */
-        private void seedAsbab(SQLiteDatabase database) {
+        private boolean seedAsbab(SQLiteDatabase database) {
             if (!assetExists("seed/asbab.jsonl.gz")) {
-                return;
+                Log.w(TAG, "no seed/asbab.jsonl.gz in this build");
+                return false;
             }
             // a retry after a failed read starts from a clean table, so a step that runs
             // twice cannot duplicate rows
             database.delete("asbab", null, null);
+            int rows = 0;
             database.beginTransaction();
             try {
                 try (BufferedReader reader = openGzip("seed/asbab.jsonl.gz")) {
@@ -2314,6 +2355,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                                 values.put("text", row.getString(4));
                             }
                             database.insertWithOnConflict("asbab", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+                            rows++;
                         } catch (Exception badRow) {
                             // a malformed line must not take the whole reader down
                             Log.w(TAG, "asbab row skipped: " + badRow.getMessage());
@@ -2324,14 +2366,16 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             } catch (IOException e) {
                 // the file could not be read to the end; leave the step unrecorded so the
                 // next launch reads it again
-                Log.e(TAG, "seed/asbab.jsonl.gz: " + e.getMessage(), e);
+                throw new IllegalStateException("seed/asbab.jsonl.gz: " + e.getMessage(), e);
             } finally {
                 database.endTransaction();
             }
+            Log.i(TAG, "asbab seeded: " + rows + " rows");
+            return true;
         }
 
         private boolean assetExists(String path) {
-            return readAsset(context.getAssets(), path) != null;
+            return assetPresent(context.getAssets(), path);
         }
 
         /**
@@ -2372,19 +2416,34 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             } finally {
                 database.endTransaction();
             }
+            Log.i(TAG, "seed state: suras=" + rowCount(database, "sura")
+                    + " ayahs=" + rowCount(database, "ayah")
+                    + " pages=" + rowCount(database, "page")
+                    + " asbab=" + rowCount(database, "asbab")
+                    + " word_meaning=" + rowCount(database, "word_meaning"));
         }
 
-        private void runStep(SQLiteDatabase database, String name, Runnable step) {
+        /** A seed step reports whether it had data; false means try again next launch. */
+        private interface SeedStep {
+            boolean run();
+        }
+
+        private void runStep(SQLiteDatabase database, String name, SeedStep step) {
             if (isSeeded(database, name)) {
+                Log.d(TAG, "seed step already done: " + name);
                 return;
             }
             try {
-                step.run();
+                if (!step.run()) {
+                    Log.w(TAG, "seed step has no data yet, will retry: " + name);
+                    return;
+                }
                 ContentValues done = new ContentValues();
                 done.put("name", name);
                 done.put("done_at", System.currentTimeMillis());
                 database.insertWithOnConflict("seed_step", null, done,
                         SQLiteDatabase.CONFLICT_REPLACE);
+                Log.i(TAG, "seed step done: " + name);
             } catch (Exception e) {
                 // the next launch tries this step again
                 Log.e(TAG, "seed step failed, will retry: " + name, e);
@@ -2436,7 +2495,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             }
         }
 
-        private void seedSuras(SQLiteDatabase database) {
+        private boolean seedSuras(SQLiteDatabase database) {
             try (BufferedReader reader = openGzip("seed/suras.jsonl.gz")) {
                 String line;
                 while ((line = reader.readLine()) != null) {
@@ -2457,9 +2516,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             } catch (Exception e) {
                 throw new IllegalStateException("seed/suras.jsonl.gz: " + e.getMessage(), e);
             }
+            return true;
         }
 
-        private void seedAyahs(SQLiteDatabase database) {
+        private boolean seedAyahs(SQLiteDatabase database) {
             try (BufferedReader reader = openGzip("seed/ayahs.jsonl.gz")) {
                 String line;
                 while ((line = reader.readLine()) != null) {
@@ -2483,9 +2543,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             } catch (Exception e) {
                 throw new IllegalStateException("seed/ayahs.jsonl.gz: " + e.getMessage(), e);
             }
+            return true;
         }
 
-        private void seedClasses(SQLiteDatabase database) {
+        private boolean seedClasses(SQLiteDatabase database) {
             try (BufferedReader reader = openGzip("seed/tajweed_classes.jsonl.gz")) {
                 String line;
                 while ((line = reader.readLine()) != null) {
@@ -2504,9 +2565,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             } catch (Exception e) {
                 throw new IllegalStateException("seed/tajweed_classes.jsonl.gz: " + e.getMessage(), e);
             }
+            return true;
         }
 
-        private void seedPages(SQLiteDatabase database) {
+        private boolean seedPages(SQLiteDatabase database) {
             try (BufferedReader reader = openGzip("seed/pages.jsonl.gz")) {
                 String line;
                 while ((line = reader.readLine()) != null) {
@@ -2527,6 +2589,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             } catch (Exception e) {
                 throw new IllegalStateException("seed/pages.jsonl.gz: " + e.getMessage(), e);
             }
+            return true;
         }
 
         // Takes the database being upgraded rather than calling getReadableDatabase():
@@ -2542,7 +2605,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             return 1;
         }
 
-        private void seedSources(SQLiteDatabase database) {
+        private boolean seedSources(SQLiteDatabase database) {
             try (BufferedReader reader = openGzip("seed/tafsir_sources.jsonl.gz")) {
                 String line;
                 while ((line = reader.readLine()) != null) {
@@ -2561,6 +2624,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             } catch (Exception e) {
                 throw new IllegalStateException("seed/tafsir_sources.jsonl.gz: " + e.getMessage(), e);
             }
+            return true;
         }
 
         private BufferedReader openGzip(String assetPath) throws IOException {
