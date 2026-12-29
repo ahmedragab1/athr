@@ -28,6 +28,7 @@ import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.FrameLayout;
@@ -563,9 +564,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
         float density = getResources().getDisplayMetrics().density;
         int rowGap = Math.round(2 * density);
-        int rowHeight = 0;
-        LinearLayout currentRow = null;
-        int inRow = 0;
+        int columnGap = Math.round(10 * density);
+        int chipHeight = 0;
+        int columns = 0;
+        LinearLayout column = null;
+        int inColumn = 0;
         for (Integer classId : order) {
             TajweedClass item = null;
             for (TajweedClass candidate : tajweedClasses) {
@@ -577,21 +580,27 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             if (item == null) {
                 continue;
             }
-            if (currentRow == null || inRow == 3) {
-                currentRow = new LinearLayout(this);
-                currentRow.setOrientation(LinearLayout.HORIZONTAL);
-                LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            // Two chips per column: the window stays two rows high and the extra rules
+            // sit in further columns off-screen, so the strip scrolls sideways.
+            if (column == null || inColumn == 2) {
+                column = new LinearLayout(this);
+                column.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout.LayoutParams columnParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 if (legend.getChildCount() > 0) {
-                    rowParams.topMargin = rowGap;
+                    columnParams.setMarginStart(columnGap);
                 }
-                currentRow.setLayoutParams(rowParams);
-                legend.addView(currentRow);
-                inRow = 0;
+                column.setLayoutParams(columnParams);
+                legend.addView(column);
+                columns++;
+                inColumn = 0;
             }
             LinearLayout chip = new LinearLayout(this);
             LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (inColumn > 0) {
+                chipParams.topMargin = rowGap;
+            }
             chip.setLayoutParams(chipParams);
             chip.setOrientation(LinearLayout.HORIZONTAL);
             chip.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -618,24 +627,27 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     getResources(), R.color.muted, null));
             chip.addView(label);
 
-            currentRow.addView(chip);
-            if (rowHeight == 0) {
+            column.addView(chip);
+            if (chipHeight == 0) {
                 chip.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
                         View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-                rowHeight = chip.getMeasuredHeight();
+                chipHeight = chip.getMeasuredHeight();
             }
-            inRow++;
+            inColumn++;
         }
 
-        // At most two chip rows are visible; the rest scrolls. The height comes from
-        // the chip that was just measured, never from a fixed dp value, and an ayah
-        // with a single row keeps a single row of height instead of a half-empty box.
-        if (rowHeight > 0) {
-            int rows = Math.min(legend.getChildCount(), 2);
+        // At most two chip rows are visible; the rest scrolls sideways. The height comes
+        // from the chip that was just measured, never from a fixed dp value, and a single
+        // rule keeps a single row of height instead of a half-empty box.
+        if (chipHeight > 0) {
+            int rows = Math.min(columns, 2);
             ViewGroup.LayoutParams params = window.getLayoutParams();
-            params.height = rowHeight * rows + rowGap * Math.max(0, rows - 1);
+            params.height = chipHeight * rows + rowGap * Math.max(0, rows - 1);
             window.setLayoutParams(params);
         }
+        // The first chip starts at the right edge and the strip grows leftwards.
+        window.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        legend.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
     }
 
     private void showAyahActions(int sura, int ayah) {
@@ -1095,6 +1107,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
         static class VH extends RecyclerView.ViewHolder {
 
+            ViewTreeObserver.OnPreDrawListener pendingTypography;
+
             private final TextView juz;
             private final TextView sura;
             private final LinearLayout lines;
@@ -1132,37 +1146,16 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     return;
                 }
 
-                // The text is laid out inside the frame, so the available width is the
-                // screen minus the root padding and the frame's border and padding.
+                // The lines fill the frame's inner box, so the width they are laid out in
+                // and the width they are justified against is one measured value, taken
+                // from the line views themselves once the page has been laid out.
                 View frame = itemView.findViewById(R.id.page_frame);
-                int horizontal = itemView.getPaddingLeft() + itemView.getPaddingRight()
-                        + frame.getPaddingLeft() + frame.getPaddingRight();
-                int width = context.getResources().getDisplayMetrics().widthPixels
-                        - horizontal - Math.round(4 * density);
-
-                TextPaint measure = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-                measure.setTypeface(typeface);
-                measure.setTextSize(100f);
-                float scale = Float.MAX_VALUE;
-                for (int i = 0; i < slots.length(); i++) {
-                    JSONArray slot = slots.optJSONArray(i);
-                    if (slot == null || !"t".equals(slot.optString(0))) {
-                        continue;
-                    }
-                    float measured = measure.measureText(slot.optString(1));
-                    if (measured > 0) {
-                        scale = Math.min(scale, width / measured);
-                    }
-                }
-                float sizePx = 100f * (scale == Float.MAX_VALUE ? 0.18f : scale);
-                sizePx = Math.max(10f * density, Math.min(sizePx, 23f * density));
+                float sizePx = PROVISIONAL_SIZE * density;
 
                 int ink = androidx.core.content.res.ResourcesCompat.getColor(
                         context.getResources(), R.color.ink, null);
                 int gold = androidx.core.content.res.ResourcesCompat.getColor(
                         context.getResources(), R.color.gold, null);
-
-                measure.setTextSize(sizePx);
 
                 lines.removeAllViews();
                 for (int i = 0; i < slots.length(); i++) {
@@ -1183,7 +1176,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                         row.setText(line.text);
                         row.setTag(line.ranges);
-                        justify(row, line.text.toString(), measure, width, sizePx);
                     } else if ("h".equals(kind)) {
                         row.setText("سورة " + slot.optString(1));
                         row.setTypeface(typeface, Typeface.BOLD);
@@ -1196,24 +1188,163 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     }
                     lines.addView(row);
                 }
+
+                // The exact size and the exact stretch are applied in one pass just before
+                // the page is first drawn, when the frame has its real width. Both read the
+                // same number: the laid-out width of the line views, which is the frame's
+                // inner box.
+                final LinearLayout linesRef = lines;
+                final View frameRef = frame;
+                final Typeface faceRef = typeface;
+                final View pageRef = itemView;
+                if (pendingTypography != null) {
+                    pageRef.getViewTreeObserver().removeOnPreDrawListener(pendingTypography);
+                    pendingTypography = null;
+                }
+                final ViewTreeObserver.OnPreDrawListener[] pending =
+                        new ViewTreeObserver.OnPreDrawListener[1];
+                pending[0] = new ViewTreeObserver.OnPreDrawListener() {
+                    @Override
+                    public boolean onPreDraw() {
+                        ViewTreeObserver observer = pageRef.getViewTreeObserver();
+                        if (observer.isAlive()) {
+                            observer.removeOnPreDrawListener(this);
+                        }
+                        pendingTypography = null;
+                        // Dropping this frame keeps the provisional size off the screen.
+                        return !applyPageTypography(linesRef, frameRef, faceRef);
+                    }
+                };
+                pendingTypography = pending[0];
+                pageRef.getViewTreeObserver().addOnPreDrawListener(pending[0]);
+                // If the page is bound while detached, no draw pass is coming; fall back
+                // to the next message so the text still gets its real size.
+                pageRef.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (pendingTypography != pending[0]) {
+                            return;
+                        }
+                        ViewTreeObserver observer = pageRef.getViewTreeObserver();
+                        if (observer.isAlive()) {
+                            observer.removeOnPreDrawListener(pending[0]);
+                        }
+                        pendingTypography = null;
+                        applyPageTypography(linesRef, frameRef, faceRef);
+                    }
+                });
             }
 
+            /** Size used for the first layout, replaced before the page is drawn. */
+            static final float PROVISIONAL_SIZE = 16f;
+
+            /** The placeholder a medallion replaces. */
+            static final String MEDALLION_SLOT = "\u2009";
+
             /**
-             * Stretches a line to the page width by spreading the slack over the
-             * letters, so every line ends flush and no single word gap balloons.
+             * Sizes and stretches every text line against one width: the width the line
+             * views are actually laid out in. The same number drives both the text size
+             * and the justification, so the block can neither overflow the frame nor
+             * fall short of it.
+             *
+             * @return true when something changed and the page has to be laid out again
              */
-            private static void justify(TextView row, String text, TextPaint measure,
-                                        int width, float sizePx) {
-                if (text.length() < 2) {
-                    return;
+            static boolean applyPageTypography(LinearLayout lines, View frame, Typeface typeface) {
+                if (lines == null || lines.getChildCount() == 0) {
+                    return false;
                 }
-                float natural = measure.measureText(text);
-                float slack = width - natural;
-                if (slack <= 0) {
-                    return;
+                int width = lines.getChildAt(0).getWidth();
+                if (width <= 0) {
+                    width = lines.getWidth();
                 }
-                float perGap = slack / (text.length() - 1);
-                row.setLetterSpacing(perGap / sizePx);
+                if (width <= 0 && frame != null) {
+                    width = frame.getWidth() - frame.getPaddingLeft() - frame.getPaddingRight();
+                }
+                if (width <= 0) {
+                    return false;
+                }
+
+                TextPaint measure = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+                measure.setTypeface(typeface);
+                measure.setLetterSpacing(0f);
+                measure.setTextSize(100f);
+                float scale = Float.MAX_VALUE;
+                for (int i = 0; i < lines.getChildCount(); i++) {
+                    TextView row = textRow(lines.getChildAt(i));
+                    if (row == null) {
+                        continue;
+                    }
+                    float natural = naturalWidth(measure, row.getText().toString());
+                    if (natural > 0f) {
+                        scale = Math.min(scale, width / natural);
+                    }
+                }
+                if (scale == Float.MAX_VALUE) {
+                    return false;
+                }
+                float density = lines.getResources().getDisplayMetrics().density;
+                // a hair under the fit, so rounding can never push a glyph over the border
+                float sizePx = 100f * scale * 0.995f;
+                sizePx = Math.max(9f * density, Math.min(sizePx, 23f * density));
+
+                for (int i = 0; i < lines.getChildCount(); i++) {
+                    View child = lines.getChildAt(i);
+                    TextView row = textRow(child);
+                    if (row == null) {
+                        // the basmala keeps the same proportion to the page text
+                        if (child instanceof TextView) {
+                            TextView other = (TextView) child;
+                            if (BASMALA.contentEquals(other.getText())) {
+                                other.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx * 0.85f);
+                            }
+                        }
+                        continue;
+                    }
+                    String text = row.getText().toString();
+                    if (text.isEmpty()) {
+                        continue;
+                    }
+                    row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
+                    measure.setTextSize(sizePx);
+                    float natural = naturalWidth(measure, text);
+                    float slack = width - natural;
+                    if (slack <= 0f) {
+                        row.setLetterSpacing(0f);
+                        continue;
+                    }
+                    // letterSpacing is charged per character, so count what the paint
+                    // actually charges for instead of guessing from the string length.
+                    measure.setLetterSpacing(1f);
+                    float perEm = measure.measureText(text) - natural;
+                    measure.setLetterSpacing(0f);
+                    row.setLetterSpacing(perEm > 0f ? slack / perEm : 0f);
+                }
+                return true;
+            }
+
+            /** The text lines carry their ayah ranges; headers and the basmala do not. */
+            private static TextView textRow(View child) {
+                if (!(child instanceof TextView) || !(child.getTag() instanceof int[][])) {
+                    return null;
+                }
+                return (TextView) child;
+            }
+
+            /** Width of a line as drawn, medallions included at their real size. */
+            private static float naturalWidth(TextPaint measure, String text) {
+                if (text.isEmpty()) {
+                    return 0f;
+                }
+                float size = measure.getTextSize();
+                float slot = measure.measureText(MEDALLION_SLOT);
+                int medallions = 0;
+                for (int i = 0; i < text.length(); i++) {
+                    if (text.charAt(i) == '\u2009') {
+                        medallions++;
+                    }
+                }
+                return measure.measureText(text)
+                        + medallions * (size * AyahMedallionSpan.SCALE - slot);
             }
 
             /** The coloured line plus the ayah ranges in the rendered string. */
@@ -1289,8 +1420,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     }
                 }
                 for (int i = 0; i < placed; i++) {
-                    spannable.setSpan(new AyahMedallionSpan(MainActivity.arabic(numbers[i]), badgeColor,
-                                    sizePx * 1.35f),
+                    spannable.setSpan(new AyahMedallionSpan(MainActivity.arabic(numbers[i]), badgeColor),
                             at[i], at[i] + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
 
@@ -1362,25 +1492,27 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     /** The ayah number, drawn as a small ring at the end of the ayah. */
     static class AyahMedallionSpan extends ReplacementSpan {
 
+        /** The medallion is 1.35 times the text size, read from the paint in use. */
+        static final float SCALE = 1.35f;
+
         private final String label;
         private final int color;
-        private final float diameter;
 
-        AyahMedallionSpan(String label, int color, float diameter) {
+        AyahMedallionSpan(String label, int color) {
             this.label = label;
             this.color = color;
-            this.diameter = diameter;
         }
 
         @Override
         public int getSize(@NonNull Paint paint, CharSequence text, int start, int end,
                            Paint.FontMetricsInt metrics) {
-            return Math.round(diameter);
+            return Math.round(paint.getTextSize() * SCALE);
         }
 
         @Override
         public void draw(@NonNull Canvas canvas, CharSequence text, int start, int end,
                          float x, int top, int y, int bottom, @NonNull Paint paint) {
+            float diameter = paint.getTextSize() * SCALE;
             float radius = diameter / 2f;
             float cx = x + radius;
             float cy = (top + bottom) / 2f;

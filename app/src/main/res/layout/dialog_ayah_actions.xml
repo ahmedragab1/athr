@@ -36,21 +36,21 @@
         android:textColor="@color/ink"
         android:textSize="20sp" />
 
-    <ScrollView
+    <HorizontalScrollView
         android:id="@+id/action_legend_scroll"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
         android:fillViewport="false"
-        android:scrollbars="vertical"
+        android:scrollbars="none"
         android:visibility="gone">
 
         <LinearLayout
             android:id="@+id/action_legend"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="vertical" />
-    </ScrollView>
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
 
     <View
         android:layout_width="match_parent"
