@@ -130,6 +130,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private TextView recitationReciter;
     private ImageView recitationToggle;
     private View recitationFooter;
+    /** The reader screen the player fields above were taken from. */
+    private View recitationScreen;
     private PageAdapter readerAdapter;
     private Typeface quranTypeface;
 
@@ -442,18 +444,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         readerAdapter = adapter;
         adapter.restorePlaying(playingSura, playingAyah);
 
-        // the player strip sits under the page, never over it
-        recitationBar = view.findViewById(R.id.reader_player);
-        recitationRef = view.findViewById(R.id.player_ref);
-        recitationReciter = view.findViewById(R.id.player_reciter);
-        recitationToggle = view.findViewById(R.id.player_toggle);
-        recitationToggle.setOnClickListener(v -> toggleRecitation());
-        view.findViewById(R.id.player_stop).setOnClickListener(v -> stopRecitation());
-        recitationFooter = view.findViewById(R.id.reader_bottom);
-        Log.d(TAG, "reader wiring: bar=" + (recitationBar != null) + " ref=" + (recitationRef != null)
-                + " reciter=" + (recitationReciter != null) + " toggle=" + (recitationToggle != null)
-                + " footer=" + (recitationFooter != null));
-        updateRecitationBar();
+        // the player pill floats over the page, never in its flow
+        bindPlayer(view);
         final PagerSnapHelper snap = new PagerSnapHelper();
         snap.attachToRecyclerView(list);
 
@@ -509,6 +501,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
         savePage(page);
         setScreen(view);
+        // after setScreen, so the pill is refreshed on the reader that is actually attached
+        updateRecitationBar();
     }
 
     /**
@@ -1156,6 +1150,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         playingSura = sura;
         playingAyah = ayah;
         recitationWanted = true;
+        // show it from the state, before the player is touched: a prepare that fails must
+        // not be the reason the pill never appeared
+        updateRecitationBar();
         playCurrentAyah();
         // The pill was hidden when this reader was inflated, so it has never been measured
         // and placed. Show it now and again after the view has had its layout pass: the
@@ -1288,7 +1285,42 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
     }
 
+    /**
+     * Takes the player views from one reader screen and wires its two buttons. Called when
+     * the reader is inflated, and again by updateRecitationBar() when the screen that is
+     * attached is not the one the fields came from: a stale pill is a pill that cannot be
+     * shown, which is what made the first start in a reader do nothing.
+     */
+    private void bindPlayer(View screen) {
+        recitationScreen = screen;
+        recitationBar = screen.findViewById(R.id.reader_player);
+        recitationRef = screen.findViewById(R.id.player_ref);
+        recitationReciter = screen.findViewById(R.id.player_reciter);
+        recitationToggle = screen.findViewById(R.id.player_toggle);
+        recitationFooter = screen.findViewById(R.id.reader_bottom);
+        if (recitationToggle != null) {
+            recitationToggle.setOnClickListener(v -> toggleRecitation());
+        }
+        View stop = screen.findViewById(R.id.player_stop);
+        if (stop != null) {
+            stop.setOnClickListener(v -> stopRecitation());
+        }
+        Log.d(TAG, "player bound: bar=" + (recitationBar != null) + " ref=" + (recitationRef != null)
+                + " reciter=" + (recitationReciter != null) + " toggle=" + (recitationToggle != null)
+                + " footer=" + (recitationFooter != null));
+    }
+
     private void updateRecitationBar() {
+        // The pill that must be shown is the one on the screen that is attached now. If the
+        // fields came from an earlier reader screen, rebind instead of talking to a view
+        // that is no longer in the window.
+        View attached = container != null && container.getChildCount() > 0
+                ? container.getChildAt(0) : null;
+        if (attached != null && attached != recitationScreen
+                && attached.findViewById(R.id.reader_player) != null) {
+            Log.d(TAG, "player rebind: attached reader is not the one the pill was bound from");
+            bindPlayer(attached);
+        }
         if (recitationBar == null || recitationRef == null || recitationToggle == null) {
             Log.d(TAG, "pill: views missing bar=" + (recitationBar == null)
                     + " ref=" + (recitationRef == null) + " toggle=" + (recitationToggle == null)
@@ -1312,6 +1344,23 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             if (barParent != null) {
                 barParent.requestLayout();
             }
+        }
+        // A pill whose reader is not in the window yet cannot be drawn: refresh again the
+        // moment it is attached, so the first start in a fresh reader cannot be lost.
+        if (recitationBar.getWindowToken() == null) {
+            Log.d(TAG, "pill: reader not attached yet, will refresh on attach");
+            recitationBar.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(View v) {
+                    v.removeOnAttachStateChangeListener(this);
+                    updateRecitationBar();
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(View v) {
+                    // nothing to do
+                }
+            });
         }
         recitationRef.setText(db.suraName(playingSura) + " " + arabic(playingAyah));
         if (recitationReciter != null) {
@@ -1351,6 +1400,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             Log.d(TAG, "pill laid out: vis=" + recitationBar.getVisibility()
                     + " w=" + recitationBar.getWidth() + " h=" + recitationBar.getHeight()
                     + " top=" + recitationBar.getTop() + " bottom=" + recitationBar.getBottom()
+                    + " attached=" + (recitationBar.getWindowToken() != null)
+                    + " sameScreen=" + (recitationScreen != null
+                            && recitationBar == recitationScreen.findViewById(R.id.reader_player))
                     + " parent=" + (parent == null ? "none" : parent.getClass().getSimpleName() + "@h" + parent.getHeight()));
         });
     }
