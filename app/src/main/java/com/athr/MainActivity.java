@@ -2392,16 +2392,30 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     float originX = getTotalPaddingLeft();
                     float originY = (getHeight() - layout.getHeight()) / 2f;
                     float top = originY + layout.getLineTop(0);
+                    // The row is centred, so a line shorter than the layout starts at
+                    // getLineLeft(0), not at 0. Whether getPrimaryHorizontal already counts
+                    // that offset differs between platform versions, so it is decided once
+                    // per layout by asking where the line's own first character is: on the
+                    // line's right edge if the offset is already in, short of it if not.
+                    float lineLeft = layout.getLineLeft(0);
+                    float lineRight = layout.getLineRight(0);
+                    float lineStartX = layout.getPrimaryHorizontal(layout.getLineStart(0));
+                    boolean absolute = Math.abs(lineStartX - lineRight)
+                            <= Math.abs(lineStartX - (lineRight - lineLeft));
+                    float lineOrigin = absolute ? 0f : lineLeft;
                     Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
                     paint.setColor(ribbonColor);
                     if (!ribbonLogged) {
                         ribbonLogged = true;
                         Log.d(TAG, "ribbon draw: n=" + ribbonOffsets.length
                                 + " firstOffset=" + ribbonOffsets[0]
-                                + " x=" + (originX + layout.getPrimaryHorizontal(ribbonOffsets[0]))
+                                + " x=" + (originX + lineOrigin
+                                        + layout.getPrimaryHorizontal(ribbonOffsets[0]))
                                 + " top=" + top + " w=" + width + " h=" + height
                                 + " view=" + getWidth() + "x" + getHeight()
                                 + " layoutW=" + layout.getWidth() + " textSize=" + size
+                                + " lineLeft=" + lineLeft + " lineRight=" + lineRight
+                                + " lineStartX=" + lineStartX + " absolute=" + absolute
                                 + " color=" + Integer.toHexString(ribbonColor));
                     }
                     for (int offset : ribbonOffsets) {
@@ -2410,8 +2424,18 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         }
                         // in an RTL line the ayah starts at its right edge, so the ribbon
                         // hangs from that edge and covers the top of the first word
-                        float right = originX + layout.getPrimaryHorizontal(offset);
+                        float right = originX + lineOrigin + layout.getPrimaryHorizontal(offset);
                         float left = right - width;
+                        // keep it on the row: a ribbon that would fall outside is pulled
+                        // back in rather than skipped
+                        if (right > getWidth()) {
+                            right = getWidth();
+                            left = Math.max(0f, right - width);
+                        }
+                        if (left < 0f) {
+                            left = 0f;
+                            right = Math.min(width, getWidth());
+                        }
                         float bottom = top + height;
                         Path path = new Path();
                         path.moveTo(left, top);
