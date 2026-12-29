@@ -161,6 +161,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     // a malformed colour in the seed leaves that rule uncoloured
                 }
             }
+            final boolean dataMissing = helper.coreDataMissing();
             runOnUiThread(() -> {
                 db = helper;
                 tajweedClasses.clear();
@@ -170,8 +171,24 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 tajweedColors.clear();
                 tajweedColors.putAll(colors);
                 showHome();
+                if (dataMissing) {
+                    showDataProblem();
+                }
             });
         }).start();
+    }
+
+    /**
+     * Says so, in one line, when the Quran data could not be read. A blank mushaf with
+     * no explanation is the one outcome this app must never leave him with.
+     */
+    private void showDataProblem() {
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("بيانات القرآن غير محمّلة")
+                .setMessage("لم تُقرأ ملفات بيانات القرآن المرفقة بالتطبيق، فلن تظهر السور ولا صفحات المصحف."
+                        + " أعد تثبيت التطبيق، وإن تكرر ذلك فأبلغ عن المشكلة.")
+                .setPositiveButton("حسناً", null)
+                .show();
     }
 
     @Override
@@ -1892,10 +1909,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     static class DbHelper extends SQLiteOpenHelper {
 
         private final Context context;
+        private boolean seeding;
 
         DbHelper(Context context) {
-            super(context, "quran.db", null, 3);
+            super(context, "quran.db", null, 4);
             this.context = context;
+            // heal whatever a previous launch could not seed, before the UI reads anything
+            ensureSeeded();
         }
 
         @Override
@@ -1922,24 +1942,24 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             database.execSQL("CREATE TABLE page (id INTEGER PRIMARY KEY, juz INTEGER NOT NULL,"
                     + " first_sura INTEGER NOT NULL, last_sura INTEGER NOT NULL,"
                     + " first_ayah INTEGER NOT NULL, slots TEXT NOT NULL)");
-            seed(database);
+            ensureSeeded(database);
         }
 
         @Override
         public void onUpgrade(SQLiteDatabase database, int oldVersion, int newVersion) {
+            database.execSQL("CREATE TABLE IF NOT EXISTS seed_step (name TEXT PRIMARY KEY,"
+                    + " done_at INTEGER NOT NULL)");
             if (oldVersion < 2) {
                 database.execSQL("ALTER TABLE bookmark ADD COLUMN kind INTEGER NOT NULL DEFAULT 0");
                 database.execSQL("ALTER TABLE reading_state ADD COLUMN page INTEGER NOT NULL DEFAULT 1");
                 database.execSQL("CREATE TABLE IF NOT EXISTS page (id INTEGER PRIMARY KEY, juz INTEGER NOT NULL,"
                         + " first_sura INTEGER NOT NULL, last_sura INTEGER NOT NULL,"
                         + " first_ayah INTEGER NOT NULL, slots TEXT NOT NULL)");
-                seedStep("pages", () -> seedPages(database));
+                runStep(database, "pages", () -> seedPages(database));
             }
-            if (oldVersion < 3) {
-                // same two steps onCreate runs, so a fresh install and an upgrade from 2
-                // end up with the same asbab table
-                seedStep("asbab table", () -> createAsbab(database));
-                seedStep("asbab", () -> seedAsbab(database));
+            if (oldVersion < 4) {
+                markExistingSeeds(database);
+                ensureSeeded(database);
             }
         }
 
@@ -1987,7 +2007,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                                 values.put("book_name", row.getString(3));
                                 values.put("text", row.getString(4));
                             }
-                            database.insert("asbab", null, values);
+                            database.insertWithOnConflict("asbab", null, values, SQLiteDatabase.CONFLICT_REPLACE);
                         } catch (Exception badRow) {
                             // a malformed line must not take the whole reader down
                             Log.w(TAG, "asbab row skipped: " + badRow.getMessage());
@@ -2005,31 +2025,100 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
 
         /**
-         * Seeds every table once, when the database file is created. Each step stands
-         * alone: a table whose asset is missing or renamed is logged and skipped, and
-         * the app still opens on whatever seeded.
+         * Runs once per launch, before anything reads the database. Every seed step that
+         * has not completed yet is run and then recorded in seed_step; a step that
+         * succeeds is never run again, and a step that fails is retried on the next
+         * launch instead of being lost behind a database version stamp.
          */
-        private void seed(SQLiteDatabase database) {
+        void ensureSeeded() {
+            if (seeding) {
+                return;
+            }
+            seeding = true;
+            try {
+                ensureSeeded(getWritableDatabase());
+            } catch (Exception e) {
+                Log.e(TAG, "seed check failed", e);
+            } finally {
+                seeding = false;
+            }
+        }
+
+        private void ensureSeeded(SQLiteDatabase database) {
+            database.execSQL("CREATE TABLE IF NOT EXISTS seed_step (name TEXT PRIMARY KEY,"
+                    + " done_at INTEGER NOT NULL)");
+            createAsbab(database);
             database.beginTransaction();
             try {
-                seedStep("asbab table", () -> createAsbab(database));
-                seedStep("suras", () -> seedSuras(database));
-                seedStep("ayahs", () -> seedAyahs(database));
-                seedStep("tajweed classes", () -> seedClasses(database));
-                seedStep("tafsir sources", () -> seedSources(database));
-                seedStep("pages", () -> seedPages(database));
-                seedStep("asbab", () -> seedAsbab(database));
+                runStep(database, "suras", () -> seedSuras(database));
+                runStep(database, "ayahs", () -> seedAyahs(database));
+                runStep(database, "tajweed classes", () -> seedClasses(database));
+                runStep(database, "tafsir sources", () -> seedSources(database));
+                runStep(database, "pages", () -> seedPages(database));
+                runStep(database, "asbab", () -> seedAsbab(database));
                 database.setTransactionSuccessful();
             } finally {
                 database.endTransaction();
             }
         }
 
-        private void seedStep(String name, Runnable step) {
+        private void runStep(SQLiteDatabase database, String name, Runnable step) {
+            if (isSeeded(database, name)) {
+                return;
+            }
             try {
                 step.run();
+                ContentValues done = new ContentValues();
+                done.put("name", name);
+                done.put("done_at", System.currentTimeMillis());
+                database.insertWithOnConflict("seed_step", null, done,
+                        SQLiteDatabase.CONFLICT_REPLACE);
             } catch (Exception e) {
-                Log.e(TAG, "seed skipped: " + name, e);
+                // the next launch tries this step again
+                Log.e(TAG, "seed step failed, will retry: " + name, e);
+            }
+        }
+
+        private boolean isSeeded(SQLiteDatabase database, String name) {
+            try (Cursor cursor = database.rawQuery(
+                    "SELECT 1 FROM seed_step WHERE name = ? LIMIT 1", new String[]{name})) {
+                return cursor.moveToFirst();
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        /**
+         * Adopts the tables an earlier version already filled, so the upgrade records
+         * them as done instead of reading six thousand ayahs again.
+         */
+        private void markExistingSeeds(SQLiteDatabase database) {
+            String[] names = {"suras", "ayahs", "tajweed classes", "tafsir sources", "pages", "asbab"};
+            String[] tables = {"sura", "ayah", "tajweed_class", "tafsir_source", "page", "asbab"};
+            for (int i = 0; i < names.length; i++) {
+                if (rowCount(database, tables[i]) > 0 && !isSeeded(database, names[i])) {
+                    ContentValues done = new ContentValues();
+                    done.put("name", names[i]);
+                    done.put("done_at", System.currentTimeMillis());
+                    database.insertWithOnConflict("seed_step", null, done,
+                            SQLiteDatabase.CONFLICT_REPLACE);
+                }
+            }
+        }
+
+        /** True when the Quran itself is missing, as opposed to one optional table. */
+        boolean coreDataMissing() {
+            SQLiteDatabase database = getReadableDatabase();
+            return rowCount(database, "sura") == 0
+                    || rowCount(database, "ayah") == 0
+                    || rowCount(database, "page") == 0;
+        }
+
+        private int rowCount(SQLiteDatabase database, String table) {
+            try (Cursor cursor = database.rawQuery("SELECT COUNT(*) FROM " + table, null)) {
+                return cursor.moveToFirst() ? cursor.getInt(0) : 0;
+            } catch (Exception e) {
+                return 0;
             }
         }
 
@@ -2049,7 +2138,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     values.put("revelation", row.getString(4));
                     values.put("has_basmalah", row.getInt(5));
                     values.put("first_ayah_id", row.getInt(6));
-                    database.insert("sura", null, values);
+                    database.insertWithOnConflict("sura", null, values, SQLiteDatabase.CONFLICT_REPLACE);
                 }
             } catch (Exception e) {
                 throw new IllegalStateException("seed/suras.jsonl.gz: " + e.getMessage(), e);
@@ -2075,7 +2164,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     values.put("sajda", row.getInt(7));
                     values.put("tajweed", row.getString(8));
                     values.put("text", row.getString(9));
-                    database.insert("ayah", null, values);
+                    database.insertWithOnConflict("ayah", null, values, SQLiteDatabase.CONFLICT_REPLACE);
                 }
             } catch (Exception e) {
                 throw new IllegalStateException("seed/ayahs.jsonl.gz: " + e.getMessage(), e);
@@ -2096,7 +2185,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     values.put("name_en", row.getString(2));
                     values.put("color", row.getString(3));
                     values.put("priority", row.getInt(4));
-                    database.insert("tajweed_class", null, values);
+                    database.insertWithOnConflict("tajweed_class", null, values, SQLiteDatabase.CONFLICT_REPLACE);
                 }
             } catch (Exception e) {
                 throw new IllegalStateException("seed/tajweed_classes.jsonl.gz: " + e.getMessage(), e);
@@ -2153,7 +2242,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     values.put("name_en", row.getString(2));
                     values.put("author_ar", row.getString(3));
                     values.put("sort_order", row.getInt(4));
-                    database.insert("tafsir_source", null, values);
+                    database.insertWithOnConflict("tafsir_source", null, values, SQLiteDatabase.CONFLICT_REPLACE);
                 }
             } catch (Exception e) {
                 throw new IllegalStateException("seed/tafsir_sources.jsonl.gz: " + e.getMessage(), e);
