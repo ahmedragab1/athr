@@ -499,29 +499,63 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         + (layout != null) + ", words=" + (line.words == null ? -1 : line.words.length) + ")");
                 return false;
             }
-            float localX = x - (childLocation[0] - listLocation[0]);
-            localX = Math.max(0f, Math.min(localX, Math.max(0, row.getWidth() - 1)));
-            int offset = layout.getOffsetForHorizontal(0, localX);
-            Log.d(TAG, "long-press: line " + i + " offset=" + offset
-                    + " words=" + line.words.length);
+            // The press, in the same horizontal space the Layout draws in: the row's own
+            // left edge is where the text starts, so both the row offset in the list and
+            // the row's own padding have to come off the x the gesture reported.
+            float pressX = x - (childLocation[0] - listLocation[0]) - row.getTotalPaddingLeft();
+            int length = layout.getText() == null ? 0 : layout.getText().length();
+            int offset = layout.getOffsetForHorizontal(0,
+                    Math.max(0f, Math.min(pressX, Math.max(0f, row.getWidth() - 1))));
+            StringBuilder first = new StringBuilder();
+            for (int k = 0; k < Math.min(3, line.words.length); k++) {
+                if (k > 0) {
+                    first.append(' ');
+                }
+                first.append(line.words[k][0]).append("..").append(line.words[k][1]);
+            }
+            Log.d(TAG, "long-press: line " + i + " len=" + length + " words=" + line.words.length
+                    + " offset=" + offset + " firstSpans=" + first
+                    + " pressX=" + pressX + " rowW=" + row.getWidth()
+                    + " layoutW=" + layout.getWidth()
+                    + " lineLeft=" + layout.getLineLeft(0) + " lineW=" + layout.getLineWidth(0)
+                    + " padL=" + row.getTotalPaddingLeft()
+                    + " rowX=" + childLocation[0] + " listX=" + listLocation[0]);
+
+            // A word is resolved by its own horizontal extent, not by a character offset:
+            // the Layout reports the end of the line for any press past the text, and an
+            // end offset never falls inside a word span.
+            int[] hit = null;
+            float nearest = Float.MAX_VALUE;
             for (int[] word : line.words) {
-                if (offset < word[0] || offset > word[1]) {
-                    continue;
+                float from = layout.getPrimaryHorizontal(word[0]);
+                float to = layout.getPrimaryHorizontal(Math.min(word[1] + 1, length));
+                float left = Math.min(from, to);
+                float right = Math.max(from, to);
+                if (pressX >= left && pressX <= right) {
+                    hit = word;
+                    break;
                 }
-                Log.d(TAG, "long-press: word " + word[4] + " of " + word[2] + ":" + word[3]
-                        + " span=" + word[0] + ".." + word[1]);
-                WordMeaning meaning = db.wordMeaning(word[2], word[3], word[4]);
-                Log.d(TAG, "long-press: gloss "
-                        + (meaning == null ? "none" : "book " + meaning.bookId));
-                if (meaning == null) {
-                    // no gloss for this word: show nothing at all
-                    return true;
+                float distance = pressX < left ? left - pressX : pressX - right;
+                if (distance < nearest) {
+                    nearest = distance;
+                    hit = word;
                 }
-                showWordMeaning(list, row, childLocation, layout, word[0], word[1], meaning);
+            }
+            if (hit == null || nearest > row.getTextSize()) {
+                Log.d(TAG, "long-press: no word under pressX=" + pressX);
+                return false;
+            }
+            Log.d(TAG, "long-press: word " + hit[4] + " of " + hit[2] + ":" + hit[3]
+                    + " span=" + hit[0] + ".." + hit[1]);
+            WordMeaning meaning = db.wordMeaning(hit[2], hit[3], hit[4]);
+            Log.d(TAG, "long-press: gloss "
+                    + (meaning == null ? "none" : "book " + meaning.bookId));
+            if (meaning == null) {
+                // no gloss for this word: show nothing at all
                 return true;
             }
-            Log.d(TAG, "long-press: no word span at offset " + offset);
-            return false;
+            showWordMeaning(list, row, childLocation, layout, hit[0], hit[1], meaning);
+            return true;
         }
         return false;
     }
@@ -547,10 +581,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         int width = Math.min(box.getMeasuredWidth(), maxWidth);
         int height = box.getMeasuredHeight();
 
+        int textInset = row.getTotalPaddingLeft();
         float first = layout.getPrimaryHorizontal(startOffset);
-        float last = layout.getPrimaryHorizontal(endOffset);
-        int wordLeft = rowOnScreen[0] + Math.round(Math.min(first, last));
-        int wordRight = rowOnScreen[0] + Math.round(Math.max(first, last));
+        float last = layout.getPrimaryHorizontal(Math.min(endOffset + 1, layout.getText().length()));
+        int wordLeft = rowOnScreen[0] + textInset + Math.round(Math.min(first, last));
+        int wordRight = rowOnScreen[0] + textInset + Math.round(Math.max(first, last));
         int wordTop = rowOnScreen[1];
         int wordBottom = wordTop + row.getHeight();
 
