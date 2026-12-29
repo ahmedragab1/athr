@@ -5,6 +5,7 @@ import android.content.ClipboardManager;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.AssetManager;
 import android.content.res.Resources;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
@@ -45,6 +46,10 @@ import com.google.android.material.snackbar.Snackbar;
 import org.json.JSONArray;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.FileNotFoundException;
+import java.io.InputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
@@ -657,17 +662,43 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
     }
 
     private BufferedReader openGzip(String assetPath) throws IOException {
-        try {
-            return new BufferedReader(new InputStreamReader(
-                    new GZIPInputStream(getAssets().open(assetPath)), "UTF-8"));
-        } catch (IOException notGzip) {
-            // aapt2 unpacks .gz assets and drops the suffix inside the APK, so the
-            // same file can be there as plain JSONL. Try that before giving up.
+        return openAssetReader(getAssets(), assetPath);
+    }
+
+    // aapt2 may unpack a .gz asset and drop the suffix inside the APK, and on some
+    // toolchains it keeps the name and leaves the bytes compressed. So: try the name,
+    // then the name without .gz, and decide by the gzip magic bytes rather than by
+    // the file name.
+    static BufferedReader openAssetReader(AssetManager assets, String assetPath) throws IOException {
+        byte[] data = readAsset(assets, assetPath);
+        if (data == null) {
             String plain = assetPath.endsWith(".gz")
                     ? assetPath.substring(0, assetPath.length() - 3)
                     : assetPath;
+            data = readAsset(assets, plain);
+        }
+        if (data == null) {
+            throw new FileNotFoundException(assetPath);
+        }
+        if (data.length > 2 && (data[0] & 0xff) == 0x1f && (data[1] & 0xff) == 0x8b) {
             return new BufferedReader(new InputStreamReader(
-                    getAssets().open(plain), "UTF-8"));
+                    new GZIPInputStream(new ByteArrayInputStream(data)), "UTF-8"));
+        }
+        return new BufferedReader(new InputStreamReader(
+                new ByteArrayInputStream(data), "UTF-8"));
+    }
+
+    static byte[] readAsset(AssetManager assets, String assetPath) {
+        try (InputStream in = assets.open(assetPath);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+            }
+            return out.toByteArray();
+        } catch (IOException missing) {
+            return null;
         }
     }
 
@@ -936,8 +967,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions {
         }
 
         private BufferedReader openGzip(String assetPath) throws IOException {
-            return new BufferedReader(new InputStreamReader(
-                    new GZIPInputStream(context.getAssets().open(assetPath)), "UTF-8"));
+            return openAssetReader(context.getAssets(), assetPath);
         }
 
         // ---- queries
