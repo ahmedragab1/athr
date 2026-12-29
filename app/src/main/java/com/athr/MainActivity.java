@@ -160,6 +160,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private View recitationFooter;
     private PopupWindow playerPill;
     private PageAdapter readerAdapter;
+    /** How long the launch screen stays, at least. */
+    private static final long SPLASH_MS = 900;
+    private long splashShownAt;
+    private boolean splashShowing;
     private Typeface quranTypeface;
 
     private final Map<Integer, Integer> tajweedColors = new HashMap<>();
@@ -183,6 +187,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // the launch theme is dark green for the system splash; from here the app's own theme
+        setTheme(R.style.Theme_Athr);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
@@ -190,7 +196,17 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         container = findViewById(R.id.screen_container);
         bottomNav = findViewById(R.id.bottom_nav);
         quranTypeface = ResourcesCompat.getFont(this, R.font.uthmanic_hafs);
-        setScreen(inflate(R.layout.view_loading));
+        // the splash is the launch screen: shown from the first frame and left once the data
+        // is ready and the minimum time has passed. A recreation skips the wait.
+        splashShownAt = System.currentTimeMillis();
+        if (savedInstanceState == null) {
+            splashShowing = true;
+            setScreen(inflate(R.layout.screen_splash));
+            bottomNav.setVisibility(View.GONE);
+        } else {
+            // a recreation has already shown the launch screen: go straight to the app
+            setScreen(inflate(R.layout.view_loading));
+        }
 
         bottomNav.setOnItemSelectedListener(item -> {
             int id = item.getItemId();
@@ -235,10 +251,18 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 tafsirSources.addAll(sources);
                 tajweedColors.clear();
                 tajweedColors.putAll(colors);
-                showHome();
-                if (dataMissing) {
-                    showDataProblem();
-                }
+                long shownFor = System.currentTimeMillis() - splashShownAt;
+                long wait = splashShowing ? Math.max(0, SPLASH_MS - shownFor) : 0;
+                container.postDelayed(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    splashShowing = false;
+                    showHome();
+                    if (dataMissing) {
+                        showDataProblem();
+                    }
+                }, wait);
             });
         }).start();
     }
@@ -258,6 +282,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
     @Override
     public void onBackPressed() {
+        if (splashShowing) {
+            // the launch screen is not a screen to go back from: leaving it here would show
+            // the app before its data is ready
+            return;
+        }
         if (!(container.getChildCount() > 0 && container.getChildAt(0).getId() == R.id.home_root)) {
             showHome();
             bottomNav.getMenu().findItem(R.id.nav_home).setChecked(true);

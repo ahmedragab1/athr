@@ -20,6 +20,13 @@
         <item name="android:windowLightStatusBar" tools:targetApi="m">false</item>
     </style>
 
+    <!-- The launch theme: a dark green window from the very first frame, so the system
+         splash, the window background and the splash screen are one colour. -->
+    <style name="Theme.Athr.Splash" parent="Theme.Athr">
+        <item name="android:windowBackground">@color/splash_background</item>
+        <item name="android:statusBarColor">@color/splash_background</item>
+    </style>
+
     <style name="Athr.Card" parent="Widget.Material3.CardView.Elevated">
         <item name="cardCornerRadius">20dp</item>
         <item name="cardElevation">0dp</item>
