@@ -450,6 +450,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         recitationToggle.setOnClickListener(v -> toggleRecitation());
         view.findViewById(R.id.player_stop).setOnClickListener(v -> stopRecitation());
         recitationFooter = view.findViewById(R.id.reader_bottom);
+        Log.d(TAG, "reader wiring: bar=" + (recitationBar != null) + " ref=" + (recitationRef != null)
+                + " reciter=" + (recitationReciter != null) + " toggle=" + (recitationToggle != null)
+                + " footer=" + (recitationFooter != null));
         updateRecitationBar();
         final PagerSnapHelper snap = new PagerSnapHelper();
         snap.attachToRecyclerView(list);
@@ -1145,6 +1148,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
     /** Starts at this ayah and runs to the end of the surah, never into the next one. */
     private void startRecitation(int sura, int ayah, int reciterIndex) {
+        Log.d(TAG, "startRecitation sura=" + sura + " ayah=" + ayah + " reciter=" + reciterIndex);
         releaseRecitation();
         Sura info = db.sura(sura);
         lastAyahOfSura = info == null ? ayah : info.ayahCount;
@@ -1209,6 +1213,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     }
 
     private void recitationFailed() {
+        Log.d(TAG, "recitation failed, hiding the pill");
         toast("تعذّر تشغيل التلاوة، تحقّق من الاتصال بالإنترنت");
         stopRecitation();
     }
@@ -1232,6 +1237,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     }
 
     private void stopRecitation() {
+        Log.d(TAG, "stopRecitation");
         recitationWanted = false;
         if (reciter != null) {
             try {
@@ -1277,13 +1283,18 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
     private void updateRecitationBar() {
         if (recitationBar == null || recitationRef == null || recitationToggle == null) {
+            Log.d(TAG, "pill: views missing bar=" + (recitationBar == null)
+                    + " ref=" + (recitationRef == null) + " toggle=" + (recitationToggle == null)
+                    + ", nothing to show");
             return;
         }
         if (playingSura == 0) {
+            Log.d(TAG, "pill hidden: no ayah playing");
             recitationBar.setVisibility(View.GONE);
             return;
         }
         recitationBar.setVisibility(View.VISIBLE);
+        recitationBar.bringToFront();
         recitationRef.setText(db.suraName(playingSura) + " " + arabic(playingAyah));
         if (recitationReciter != null) {
             recitationReciter.setText(reciterName(chosenReciter));
@@ -1309,6 +1320,18 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             }
         }
         recitationToggle.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+        Log.d(TAG, "pill shown: sura=" + playingSura + " ayah=" + playingAyah + " margin=" + offset
+                + " footerVisible=" + (recitationFooter != null && recitationFooter.getVisibility() == View.VISIBLE)
+                + " footerHeight=" + (recitationFooter == null ? -1 : recitationFooter.getHeight()));
+        // the geometry after layout is what actually decides whether he can see it: a pill
+        // measured to zero height, or laid out past the bottom of the root, is invisible
+        recitationBar.post(() -> {
+            View parent = (View) recitationBar.getParent();
+            Log.d(TAG, "pill laid out: vis=" + recitationBar.getVisibility()
+                    + " w=" + recitationBar.getWidth() + " h=" + recitationBar.getHeight()
+                    + " top=" + recitationBar.getTop() + " bottom=" + recitationBar.getBottom()
+                    + " parent=" + (parent == null ? "none" : parent.getClass().getSimpleName() + "@h" + parent.getHeight()));
+        });
     }
 
     private void highlightPlayingAyah() {
