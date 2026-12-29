@@ -1,0 +1,5 @@
+// AndroidIDE 2.7.1 builds AGP 7.2.0 - 8.2.x. 8.2.2 is the newest patch of the
+// supported line, so the whole project stays inside that range.
+plugins {
+    id 'com.android.application' version '8.2.2' apply false
+}

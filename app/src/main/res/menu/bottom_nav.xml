@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/nav_home"
+        android:icon="@drawable/ic_home"
+        android:title="الرئيسية" />
+    <item
+        android:id="@+id/nav_mushaf"
+        android:icon="@drawable/ic_book"
+        android:title="المصحف" />
+    <item
+        android:id="@+id/nav_audio"
+        android:icon="@drawable/ic_audio"
+        android:title="الصوت" />
+    <item
+        android:id="@+id/nav_bookmarks"
+        android:icon="@drawable/ic_bookmark"
+        android:title="العلامات" />
+</menu>

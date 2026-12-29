@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="green_deep">#08251C</color>
+    <color name="green_dark">#0E3B2E</color>
+    <color name="green_mid">#1B5546</color>
+    <color name="green_soft">#DCEBE2</color>
+    <color name="gold">#C9A227</color>
+    <color name="gold_light">#E8C766</color>
+    <color name="gold_soft">#F6EBCB</color>
+    <color name="paper">#FBF8F0</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="ink">#16211C</color>
+    <color name="muted">#6B7A72</color>
+    <color name="line">#E4E0D4</color>
+    <color name="ic_launcher_background">#0E3B2E</color>
+</resources>
