@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/paper"
+    android:background="@color/paper">
+
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
     android:orientation="vertical">
 
     <LinearLayout
@@ -68,52 +72,6 @@
         android:paddingBottom="12dp" />
 
     <LinearLayout
-        android:id="@+id/reader_player"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="@color/green_soft"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="14dp"
-        android:paddingEnd="14dp"
-        android:paddingTop="6dp"
-        android:paddingBottom="6dp"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/player_ref"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:textColor="@color/green_dark"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/player_toggle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
-            android:text="إيقاف"
-            android:textColor="@color/green_mid"
-            android:textSize="13sp" />
-
-        <TextView
-            android:id="@+id/player_stop"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp"
-            android:text="إنهاء"
-            android:textColor="@color/muted"
-            android:textSize="13sp" />
-    </LinearLayout>
-
-    <LinearLayout
         android:id="@+id/reader_bottom"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -152,4 +110,76 @@
             android:textColor="@color/green_mid"
             android:textSize="13sp" />
     </LinearLayout>
+
 </LinearLayout>
+
+    <!-- The player is an overlay over the page's bottom edge, not a row in the flow: the
+         page keeps its size and its text size when the pill appears, and the reader's own
+         footer stays tappable underneath. Its bottom offset adds the footer's height when
+         the footer is visible, so it never covers it. -->
+    <FrameLayout
+        android:id="@+id/reader_player"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="14dp"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_player_pill"
+            android:elevation="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
+
+            <ImageView
+                android:id="@+id/player_toggle"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:background="@drawable/bg_player_toggle"
+                android:contentDescription="تشغيل أو إيقاف"
+                android:padding="11dp"
+                android:src="@drawable/ic_pause" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/player_ref"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/green_dark"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/player_reciter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:textColor="@color/muted"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <ImageView
+                android:id="@+id/player_stop"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="@drawable/bg_player_stop"
+                android:contentDescription="إنهاء التلاوة"
+                android:padding="10dp"
+                android:src="@drawable/ic_close" />
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>

@@ -127,7 +127,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private boolean recitationWanted;
     private View recitationBar;
     private TextView recitationRef;
-    private TextView recitationToggle;
+    private TextView recitationReciter;
+    private ImageView recitationToggle;
+    private View recitationFooter;
     private PageAdapter readerAdapter;
     private Typeface quranTypeface;
 
@@ -443,9 +445,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         // the player strip sits under the page, never over it
         recitationBar = view.findViewById(R.id.reader_player);
         recitationRef = view.findViewById(R.id.player_ref);
+        recitationReciter = view.findViewById(R.id.player_reciter);
         recitationToggle = view.findViewById(R.id.player_toggle);
         recitationToggle.setOnClickListener(v -> toggleRecitation());
         view.findViewById(R.id.player_stop).setOnClickListener(v -> stopRecitation());
+        recitationFooter = view.findViewById(R.id.reader_bottom);
         updateRecitationBar();
         final PagerSnapHelper snap = new PagerSnapHelper();
         snap.attachToRecyclerView(list);
@@ -1089,6 +1093,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         return RECITERS[index][1];
     }
 
+    private String reciterName(int index) {
+        if (index < 0 || index >= RECITERS.length) {
+            return RECITERS[0][0];
+        }
+        return RECITERS[index][0];
+    }
+
     private int savedReciter() {
         int index = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(PREF_RECITER, 0);
         return (index >= 0 && index < RECITERS.length) ? index : 0;
@@ -1273,8 +1284,22 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             return;
         }
         recitationBar.setVisibility(View.VISIBLE);
-        recitationRef.setText("سورة " + db.suraName(playingSura)
-                + " · الآية " + arabic(playingAyah));
+        recitationRef.setText(db.suraName(playingSura) + " " + arabic(playingAyah));
+        if (recitationReciter != null) {
+            recitationReciter.setText(reciterName(chosenReciter));
+        }
+        // clear the reader's footer when it is on screen, so the pill floats over the page
+        // and never over the footer
+        float density = getResources().getDisplayMetrics().density;
+        int offset = Math.round(14 * density);
+        if (recitationFooter != null && recitationFooter.getVisibility() == View.VISIBLE) {
+            offset += recitationFooter.getHeight();
+        }
+        ViewGroup.LayoutParams barParams = recitationBar.getLayoutParams();
+        if (barParams instanceof ViewGroup.MarginLayoutParams) {
+            ((ViewGroup.MarginLayoutParams) barParams).bottomMargin = offset;
+            recitationBar.setLayoutParams(barParams);
+        }
         boolean playing = false;
         if (reciter != null) {
             try {
@@ -1283,7 +1308,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 // the player is between ayahs
             }
         }
-        recitationToggle.setText(playing ? "إيقاف" : "تشغيل");
+        recitationToggle.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
     }
 
     private void highlightPlayingAyah() {
