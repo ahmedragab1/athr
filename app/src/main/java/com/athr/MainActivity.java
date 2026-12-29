@@ -1349,7 +1349,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     values.put("first_sura", row.getInt(2));
                     values.put("last_sura", row.getInt(3));
                     int page = row.getInt(0);
-                    values.put("first_ayah", firstAyahOfPageFromSeed(page));
+                    values.put("first_ayah", firstAyahOfPageFromSeed(database, page));
                     values.put("slots", row.getJSONArray(4).toString());
                     database.insertWithOnConflict("page", null, values, SQLiteDatabase.CONFLICT_REPLACE);
                 }
@@ -1358,8 +1358,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             }
         }
 
-        private int firstAyahOfPageFromSeed(int page) {
-            try (Cursor cursor = getReadableDatabase().rawQuery(
+        // Takes the database being upgraded rather than calling getReadableDatabase():
+        // inside onUpgrade that call re-enters getDatabase and throws.
+        private int firstAyahOfPageFromSeed(SQLiteDatabase database, int page) {
+            try (Cursor cursor = database.rawQuery(
                     "SELECT id FROM ayah WHERE page = ? ORDER BY id LIMIT 1",
                     new String[]{String.valueOf(page)})) {
                 if (cursor.moveToFirst()) {
