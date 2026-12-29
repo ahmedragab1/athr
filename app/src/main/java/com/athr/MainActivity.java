@@ -18,7 +18,9 @@ import android.os.Build;
 import android.text.Layout;
 import android.text.TextPaint;
 import android.text.style.ReplacementSpan;
+import android.util.Log;
 import android.util.TypedValue;
+import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.os.Bundle;
 import android.text.SpannableString;
@@ -83,6 +85,7 @@ import java.util.zip.GZIPInputStream;
  */
 public class MainActivity extends AppCompatActivity implements AyahActions, PageActions {
 
+    private static final String TAG = "AthrReader";
     private static final String BASMALA = "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ";
     private static final int AYAH_COUNT = 6236;
 
@@ -355,31 +358,48 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         enterFullScreen();
 
         View view = inflate(R.layout.screen_reader);
-        ((TextView) view.findViewById(R.id.reader_title)).setText("المصحف");
-        view.findViewById(R.id.reader_back).setOnClickListener(v -> showSuraList());
-        // the printed page carries no colour legend; the colours speak for themselves
+        // The page is the screen: no app header, no app footer. The only header and
+        // footer are the ones printed inside the page itself.
+        view.findViewById(R.id.reader_header).setVisibility(View.GONE);
+        view.findViewById(R.id.reader_bottom).setVisibility(View.GONE);
         View legend = view.findViewById(R.id.legend_row);
         if (legend != null && legend.getParent() instanceof View) {
             ((View) legend.getParent()).setVisibility(View.GONE);
         }
 
         RecyclerView list = view.findViewById(R.id.ayah_list);
-        LinearLayoutManager manager = new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false);
+        final LinearLayoutManager manager =
+                new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false);
         list.setLayoutManager(manager);
         PageAdapter adapter = new PageAdapter(db, tajweedColors, quranTypeface, this, list);
         list.setAdapter(adapter);
-        PagerSnapHelper snap = new PagerSnapHelper();
+        final PagerSnapHelper snap = new PagerSnapHelper();
         snap.attachToRecyclerView(list);
-        manager.scrollToPositionWithOffset(page - 1, 0);
 
-        final TextView prev = view.findViewById(R.id.reader_prev);
-        final TextView next = view.findViewById(R.id.reader_next);
-        final TextView position = view.findViewById(R.id.reader_position);
-        prev.setText("السابقة");
-        next.setText("التالية");
-        position.setText(arabic(page) + " / ٦٠٤");
-        prev.setOnClickListener(v -> list.smoothScrollToPosition(Math.max(0, currentPage - 2)));
-        next.setOnClickListener(v -> list.smoothScrollToPosition(Math.min(603, currentPage)));
+        // Scroll only once the pager has measured: an earlier call is overridden by
+        // the snap helper and lands on a neighbour, which is the off-by-one he saw.
+        final int target = page - 1;
+        list.post(() -> manager.scrollToPositionWithOffset(target, 0));
+        Log.d(TAG, "showPage page=" + page + " adapterPosition=" + target);
+
+        final GestureDetector detector = new GestureDetector(this,
+                new GestureDetector.SimpleOnGestureListener() {
+                    @Override
+                    public boolean onDown(MotionEvent event) {
+                        return true;
+                    }
+
+                    @Override
+                    public boolean onSingleTapUp(MotionEvent event) {
+                        return handleReaderTap(list, event.getX(), event.getY());
+                    }
+                });
+        // Returning false keeps the pager's own scrolling; the detector still sees
+        // every event because the RecyclerView is the touch target.
+        list.setOnTouchListener((v, event) -> {
+            detector.onTouchEvent(event);
+            return false;
+        });
 
         list.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -388,9 +408,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     View snapped = snap.findSnapView(manager);
                     if (snapped != null) {
                         int shown = manager.getPosition(snapped) + 1;
+                        Log.d(TAG, "settled on page " + shown);
                         if (shown != currentPage) {
                             currentPage = shown;
-                            position.setText(arabic(shown) + " / ٦٠٤");
                             savePage(shown);
                         }
                     }
@@ -400,6 +420,84 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
         savePage(page);
         setScreen(view);
+    }
+
+    /**
+     * Resolves a tap to the ayah under the finger: which page is on screen, which
+     * line of that page was hit, and which ayah covers the character offset.
+     */
+    private boolean handleReaderTap(RecyclerView list, float x, float y) {
+        View item = list.findChildViewUnder(x, y);
+        if (item == null) {
+            Log.d(TAG, "tap: no page under " + x + "," + y);
+            return false;
+        }
+        View container = item.findViewById(R.id.page_lines);
+        if (!(container instanceof LinearLayout)) {
+            Log.d(TAG, "tap: page has no lines container");
+            return false;
+        }
+        LinearLayout lines = (LinearLayout) container;
+        int[] listLocation = new int[2];
+        list.getLocationOnScreen(listLocation);
+        for (int i = 0; i < lines.getChildCount(); i++) {
+            View child = lines.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) {
+                continue;
+            }
+            int[] childLocation = new int[2];
+            child.getLocationOnScreen(childLocation);
+            int top = childLocation[1] - listLocation[1];
+            if (y < top || y > top + child.getHeight()) {
+                continue;
+            }
+            Object tag = child.getTag();
+            if (!(tag instanceof int[][])) {
+                Log.d(TAG, "tap: line " + i + " carries no ayah ranges");
+                return false;
+            }
+            int[][] ranges = (int[][]) tag;
+            if (!(child instanceof TextView)) {
+                return false;
+            }
+            TextView row = (TextView) child;
+            Layout layout = row.getLayout();
+            if (layout == null || ranges.length == 0) {
+                Log.d(TAG, "tap: line " + i + " has no layout or no ranges");
+                return false;
+            }
+            float localX = x - (childLocation[0] - listLocation[0]);
+            localX = Math.max(0f, Math.min(localX, Math.max(0, row.getWidth() - 1)));
+            int offset = layout.getOffsetForHorizontal(0, localX);
+            Log.d(TAG, "tap: line " + i + " localX=" + localX + " offset=" + offset
+                    + " ranges=" + ranges.length);
+            for (int[] range : ranges) {
+                if (offset >= range[0] && offset <= range[1]) {
+                    Log.d(TAG, "tap: ayah " + range[2] + ":" + range[3]);
+                    showAyahActions(range[2], range[3]);
+                    return true;
+                }
+            }
+            // a tap in the gap between two ayahs still opens the nearer one
+            int best = -1;
+            int bestDistance = Integer.MAX_VALUE;
+            for (int k = 0; k < ranges.length; k++) {
+                int distance = Math.min(Math.abs(offset - ranges[k][0]),
+                        Math.abs(offset - ranges[k][1]));
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    best = k;
+                }
+            }
+            if (best >= 0) {
+                Log.d(TAG, "tap: nearest ayah " + ranges[best][2] + ":" + ranges[best][3]);
+                showAyahActions(ranges[best][2], ranges[best][3]);
+                return true;
+            }
+            return false;
+        }
+        Log.d(TAG, "tap: no line at y=" + y);
+        return false;
     }
 
     private void savePage(int page) {
@@ -962,8 +1060,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         row.setTypeface(typeface);
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                         row.setText(line.text);
+                        row.setTag(line.ranges);
                         justify(row, line.text.toString(), measure, width, sizePx);
-                        attachTap(row, line.ranges, actions);
                     } else if ("h".equals(kind)) {
                         row.setText("سورة " + slot.optString(1));
                         row.setTypeface(typeface, Typeface.BOLD);
