@@ -1395,7 +1395,51 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 + " footerHeight=" + (recitationFooter == null ? -1 : recitationFooter.getHeight()));
         // the geometry after layout is what actually decides whether he can see it: a pill
         // measured to zero height, or laid out past the bottom of the root, is invisible
+        // The pill must paint last. Nothing in the reader carries a higher Z, but the page
+        // column is a sibling of the same root, so moving the pill to the end of the child
+        // list makes the order explicit instead of relying on Z.
+        recitationBar.bringToFront();
+        // TEMPORARY DEBUG: remove once the pill is seen.
         recitationBar.post(() -> {
+            StringBuilder chain = new StringBuilder();
+            android.view.ViewParent up = recitationBar.getParent();
+            View at = recitationBar;
+            while (at != null) {
+                chain.append(at.getClass().getSimpleName())
+                        .append("[vis=").append(at.getVisibility())
+                        .append(" alpha=").append(at.getAlpha())
+                        .append(" z=").append(at.getTranslationZ())
+                        .append(" ").append(at.getWidth()).append('x').append(at.getHeight())
+                        .append(" at=").append(at.getLeft()).append(',').append(at.getTop())
+                        .append(" shown=").append(at.isShown())
+                        .append(" clip=").append(at instanceof ViewGroup && ((ViewGroup) at).getClipChildren())
+                        .append("] ");
+                up = at.getParent();
+                at = up instanceof View ? (View) up : null;
+            }
+            android.graphics.Rect visibleRect = new android.graphics.Rect();
+            boolean visible = recitationBar.getGlobalVisibleRect(visibleRect);
+            int[] onScreen = new int[2];
+            recitationBar.getLocationOnScreen(onScreen);
+            View decor = getWindow().getDecorView();
+            Log.d(TAG, "pill debug: shown=" + recitationBar.isShown()
+                    + " alpha=" + recitationBar.getAlpha()
+                    + " z=" + recitationBar.getTranslationZ() + " elev=" + recitationBar.getElevation()
+                    + " globalVisible=" + visible + " visibleRect=" + visibleRect
+                    + " onScreen=" + onScreen[0] + "," + onScreen[1]
+                    + " decor=" + decor.getWidth() + "x" + decor.getHeight()
+                    + " decorAt=" + decor.getTop()
+                    + " parentIsScreen=" + (recitationBar.getParent() == recitationScreen)
+                    + " childIndex=" + (recitationBar.getParent() instanceof ViewGroup
+                            ? ((ViewGroup) recitationBar.getParent()).indexOfChild(recitationBar) : -1)
+                    + " | " + chain);
+            // a second look a moment later, in case something hides or moves it after the
+            // first log
+            recitationBar.postDelayed(() -> Log.d(TAG, "pill debug later: vis="
+                    + recitationBar.getVisibility() + " shown=" + recitationBar.isShown()
+                    + " w=" + recitationBar.getWidth() + " h=" + recitationBar.getHeight()
+                    + " top=" + recitationBar.getTop() + " attached=" + (recitationBar.getWindowToken() != null)
+                    + " playing=" + playingSura + ":" + playingAyah), 1000);
             View parent = (View) recitationBar.getParent();
             Log.d(TAG, "pill laid out: vis=" + recitationBar.getVisibility()
                     + " w=" + recitationBar.getWidth() + " h=" + recitationBar.getHeight()
@@ -1865,6 +1909,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         /** Marks the ayah being recited and repaints only the pages that changed. */
         void setPlaying(int sura, int ayah, int page) {
             int previous = playingPage;
+            Log.d(TAG, "adapter setPlaying " + sura + ":" + ayah + " page=" + page
+                    + " previous=" + previous);
             playingSura = sura;
             playingAyah = ayah;
             playingPage = page;
@@ -1952,6 +1998,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                       int playingSura, int playingAyah) {
                 if (data == null) {
                     return;
+                }
+                if (playingSura != 0) {
+                    Log.d(TAG, "page bind: page=" + data.page + " playing=" + playingSura + ":" + playingAyah);
                 }
                 Context context = itemView.getContext();
                 float density = context.getResources().getDisplayMetrics().density;

@@ -127,7 +127,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
         android:layout_marginBottom="38dp"
-        android:elevation="6dp"
+        android:elevation="16dp"
         android:visibility="invisible">
 
         <LinearLayout
