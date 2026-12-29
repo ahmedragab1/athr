@@ -1878,7 +1878,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                                 slot.optJSONArray(3), slot.optJSONArray(4), colors, medallion, sizePx,
                                 db, wordCache, playingSura, playingAyah,
                                 androidx.core.content.res.ResourcesCompat.getColor(
-                                        context.getResources(), R.color.gold_soft, null));
+                                        context.getResources(), R.color.green_soft, null));
                         row.setTypeface(typeface);
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                         row.setText(line.text);
