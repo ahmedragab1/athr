@@ -16,6 +16,8 @@
     <color name="ink">#16211C</color>
     <color name="muted">#6B7A72</color>
     <color name="line">#E4E0D4</color>
+    <!-- the bookmark ribbon on a saved ayah, red like a ribbon in a printed mushaf -->
+    <color name="bookmark_ribbon">#B3261E</color>
     <!-- sampled from the app icon's own field: the launcher background, and the splash
          background so the system splash and the app splash never flash different colours -->
     <color name="ic_launcher_background">#09231D</color>

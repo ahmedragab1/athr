@@ -13,6 +13,7 @@ import android.database.sqlite.SQLiteOpenHelper;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.widget.PopupWindow;
 import android.view.Gravity;
 import android.util.DisplayMetrics;
@@ -314,6 +315,21 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     protected void onDestroy() {
         releaseRecitation();
         super.onDestroy();
+    }
+
+    /**
+     * Repaints the page the reader is showing, so a bookmark ribbon appears or goes the
+     * moment the bookmark is added or removed.
+     */
+    private void refreshReaderPage() {
+        if (readerAdapter == null || container == null || container.getChildCount() == 0) {
+            return;
+        }
+        if (container.getChildAt(0).findViewById(R.id.ayah_list) == null) {
+            return;
+        }
+        int page = Math.max(1, Math.min(currentPage, readerAdapter.getItemCount()));
+        readerAdapter.notifyItemChanged(page - 1);
     }
 
     private void checkNavItem(int id) {
@@ -1010,6 +1026,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             boolean saved = db.toggleBookmark(sura, ayah, 0);
             dialog.dismiss();
             toast(saved ? "حُفظت الآية في العلامات" : "أُزيلت الآية من العلامات");
+            refreshReaderPage();
         });
         view.findViewById(R.id.action_mark).setOnClickListener(v -> {
             boolean marked = db.toggleBookmark(sura, ayah, 1);
@@ -2080,11 +2097,14 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 int bannerInk = androidx.core.content.res.ResourcesCompat.getColor(
                         context.getResources(), R.color.green_dark, null);
 
+                int ribbon = androidx.core.content.res.ResourcesCompat.getColor(
+                        context.getResources(), R.color.bookmark_ribbon, null);
+                final Map<Integer, Set<Integer>> bookmarkedBySura = new HashMap<>();
                 lines.removeAllViews();
                 for (int i = 0; i < slots.length(); i++) {
                     JSONArray slot = slots.optJSONArray(i);
                     String kind = slot == null ? "e" : slot.optString(0);
-                    TextView row = new TextView(context);
+                    PageLine row = new PageLine(context);
                     row.setLayoutParams(new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
                     row.setGravity(android.view.Gravity.CENTER);
@@ -2097,11 +2117,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                                 slot.optJSONArray(3), slot.optJSONArray(4), colors, medallion, sizePx,
                                 db, wordCache, playingSura, playingAyah,
                                 androidx.core.content.res.ResourcesCompat.getColor(
-                                        context.getResources(), R.color.green_soft, null));
+                                        context.getResources(), R.color.green_soft, null),
+                                bookmarkedBySura);
                         row.setTypeface(typeface);
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                         row.setText(line.text);
                         row.setTag(line);
+                        row.setRibbons(line.bookmarks, ribbon);
                     } else if ("h".equals(kind)) {
                         // The surah banner: a green band across the page with the name on a
                         // lighter cartouche in the middle. The name comes from the page data
@@ -2314,6 +2336,99 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 paint.setStrokeWidth(Math.max(0f, strokePx));
             }
 
+            /**
+             * A page line that hangs a red bookmark ribbon over the first word of every
+             * bookmarked ayah on it, the way a ribbon sits in a printed mushaf.
+             *
+             * The x comes from a layout built at the row's real width: the pager measures
+             * the rows with an unspecified width, so the row's own Layout is a thousand
+             * times wider than the page and its x positions are in the wrong space.
+             */
+            static class PageLine extends TextView {
+
+                private int[] ribbonOffsets;
+                private int ribbonColor;
+                private Layout ribbonLayout;
+                private int ribbonLayoutWidth = -1;
+                private float ribbonLayoutSize = -1f;
+
+                PageLine(Context context) {
+                    super(context);
+                }
+
+                void setRibbons(int[] offsets, int color) {
+                    ribbonOffsets = offsets;
+                    ribbonColor = color;
+                    ribbonLayout = null;
+                    ribbonLayoutWidth = -1;
+                    invalidate();
+                }
+
+                @Override
+                protected void onDraw(Canvas canvas) {
+                    super.onDraw(canvas);
+                    if (ribbonOffsets == null || ribbonOffsets.length == 0) {
+                        return;
+                    }
+                    Layout layout = ribbonLayout();
+                    if (layout == null) {
+                        return;
+                    }
+                    float size = getTextSize();
+                    float width = size * 0.20f;
+                    float height = size * 0.52f;
+                    float originX = getTotalPaddingLeft();
+                    float originY = (getHeight() - layout.getHeight()) / 2f;
+                    float top = originY + layout.getLineTop(0);
+                    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    paint.setColor(ribbonColor);
+                    for (int offset : ribbonOffsets) {
+                        if (offset < 0 || offset > layout.getText().length()) {
+                            continue;
+                        }
+                        // in an RTL line the ayah starts at its right edge, so the ribbon
+                        // hangs from that edge and covers the top of the first word
+                        float right = originX + layout.getPrimaryHorizontal(offset);
+                        float left = right - width;
+                        float bottom = top + height;
+                        Path path = new Path();
+                        path.moveTo(left, top);
+                        path.lineTo(right, top);
+                        path.lineTo(right, bottom);
+                        path.lineTo((left + right) / 2f, bottom - height * 0.30f);
+                        path.lineTo(left, bottom);
+                        path.close();
+                        canvas.drawPath(path, paint);
+                    }
+                }
+
+                private Layout ribbonLayout() {
+                    CharSequence text = getText();
+                    int width = getWidth() - getTotalPaddingLeft() - getTotalPaddingRight();
+                    float size = getTextSize();
+                    if (text == null || text.length() == 0 || width <= 0) {
+                        return null;
+                    }
+                    if (ribbonLayout != null && ribbonLayoutWidth == width
+                            && ribbonLayoutSize == size) {
+                        return ribbonLayout;
+                    }
+                    TextPaint paint = new TextPaint(getPaint());
+                    paint.setLetterSpacing(getLetterSpacing());
+                    ribbonLayout = StaticLayout.Builder
+                            .obtain(text, 0, text.length(), paint, width)
+                            .setIncludePad(false)
+                            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                            .setTextDirection(android.text.TextDirectionHeuristics.RTL)
+                            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                            .build();
+                    ribbonLayoutWidth = width;
+                    ribbonLayoutSize = size;
+                    return ribbonLayout;
+                }
+            }
+
             /** The text lines carry their ayah ranges; headers and the basmala do not. */
             private static TextView textRow(View child) {
                 if (!(child instanceof TextView) || !(child.getTag() instanceof Line)) {
@@ -2474,6 +2589,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 int[][] ranges;
                 /** {start, end, sura, ayah, wordIndex} per rendered word, in reading order. */
                 int[][] words;
+                /** Rendered offset where each bookmarked ayah on this line starts. */
+                int[] bookmarks;
             }
 
             /**
@@ -2484,7 +2601,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             static Line buildLine(String text, String packed, JSONArray segments, JSONArray badges,
                                   Map<Integer, Integer> colors, int badgeColor, float sizePx,
                                   DbHelper db, Map<String, String[]> wordCache,
-                                  int playingSura, int playingAyah, int playingColor) {
+                                  int playingSura, int playingAyah, int playingColor,
+                                  Map<Integer, Set<Integer>> bookmarkedBySura) {
                 Line out = new Line();
                 int badgeCount = badges == null ? 0 : badges.length();
                 int[] ends = new int[badgeCount];
@@ -2551,6 +2669,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
                 out.text = spannable;
                 int count = segments == null ? 0 : segments.length();
+                List<Integer> ribbonOffsets = new ArrayList<>();
                 int[][] ranges = new int[count][];
                 int filled = 0;
                 for (int i = 0; i < count; i++) {
@@ -2566,6 +2685,16 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     int rangeSura = segment.optInt(2);
                     int rangeAyah = segment.optInt(3);
                     ranges[filled++] = new int[]{from, to, rangeSura, rangeAyah};
+                    if (db != null && bookmarkedBySura != null) {
+                        Set<Integer> marked = bookmarkedBySura.get(rangeSura);
+                        if (marked == null) {
+                            marked = db.bookmarkedAyahs(rangeSura);
+                            bookmarkedBySura.put(rangeSura, marked);
+                        }
+                        if (marked.contains(rangeAyah)) {
+                            ribbonOffsets.add(from);
+                        }
+                    }
                     if (playingSura != 0 && rangeSura == playingSura && rangeAyah == playingAyah) {
                         // the ayah being recited, marked behind its own words
                         spannable.setSpan(new android.text.style.BackgroundColorSpan(playingColor),
@@ -2575,6 +2704,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 }
                 out.ranges = new int[filled][];
                 System.arraycopy(ranges, 0, out.ranges, 0, filled);
+                out.bookmarks = new int[ribbonOffsets.size()];
+                for (int i = 0; i < out.bookmarks.length; i++) {
+                    out.bookmarks[i] = ribbonOffsets.get(i);
+                }
                 out.words = buildWordSpans(text, segments, ends, placed, db, wordCache);
                 return out;
             }
