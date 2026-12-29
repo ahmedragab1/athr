@@ -105,16 +105,44 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
     // ---- recitation. One place to change the source and the reciter list.
     private static final String RECITATION_BASE = "https://everyayah.com/data/";
+    /** Every folder here is complete for all 6,236 ayahs; the order is the picker's order. */
     private static final String[][] RECITERS = {
-            {"مشاري راشد العفاسي", "Alafasy_128kbps"},
+            {"عبد الباسط عبد الصمد (مرتل)", "Abdul_Basit_Murattal_192kbps"},
             {"محمود خليل الحصري", "Husary_128kbps"},
             {"محمد صديق المنشاوي (مرتل)", "Minshawy_Murattal_128kbps"},
-            {"عبد الباسط عبد الصمد (مرتل)", "Abdul_Basit_Murattal_192kbps"},
+            {"مشاري راشد العفاسي", "Alafasy_128kbps"},
             {"عبد الرحمن السديس", "Abdurrahmaan_As-Sudais_192kbps"},
             {"سعود الشريم", "Saood_ash-Shuraym_128kbps"},
             {"ماهر المعيقلي", "MaherAlMuaiqly128kbps"},
             {"محمد أيوب", "Muhammad_Ayyoub_128kbps"},
             {"ياسر الدوسري", "Yasser_Ad-Dussary_128kbps"},
+            {"محمود علي البنا", "mahmoud_ali_al_banna_32kbps"},
+            {"علي عبد الرحمن الحذيفي", "Hudhaify_128kbps"},
+            {"أحمد بن علي العجمي", "Ahmed_ibn_Ali_al-Ajamy_128kbps_ketaballah.net"},
+            {"أبو بكر الشاطري", "Abu_Bakr_Ash-Shaatree_128kbps"},
+            {"سعد الغامدي", "Ghamadi_40kbps"},
+            {"عبد الله عواد الجهني", "Abdullaah_3awwaad_Al-Juhaynee_128kbps"},
+            {"علي جابر", "Ali_Jaber_64kbps"},
+            {"محمد محمود الطبلاوي", "Mohammad_al_Tablaway_128kbps"},
+            {"هاني الرفاعي", "Hani_Rifai_192kbps"},
+            {"عبد المحسن القاسم", "Muhsin_Al_Qasim_192kbps"},
+            {"خالد عبد الله القحطاني", "Khaalid_Abdullaah_al-Qahtaanee_192kbps"},
+    };
+    /**
+     * The picker's order before the list grew to twenty, kept only to migrate a choice that
+     * was saved as an index: the folder is what identifies a reciter, so a saved choice is
+     * stored by folder from now on and no reordering can silently change it.
+     */
+    private static final String[] LEGACY_RECITER_FOLDERS = {
+            "Alafasy_128kbps",
+            "Husary_128kbps",
+            "Minshawy_Murattal_128kbps",
+            "Abdul_Basit_Murattal_192kbps",
+            "Abdurrahmaan_As-Sudais_192kbps",
+            "Saood_ash-Shuraym_128kbps",
+            "MaherAlMuaiqly128kbps",
+            "Muhammad_Ayyoub_128kbps",
+            "Yasser_Ad-Dussary_128kbps",
     };
     private static final String PREFS = "athr";
     private static final String PREF_RECITER = "reciter";
@@ -1100,9 +1128,32 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         return RECITERS[index][0];
     }
 
+    /**
+     * The reciter he chose, by folder. An older build saved the index into a list that has
+     * since been reordered and extended, so a stored integer is read through that list's
+     * folders once and then rewritten as a folder string.
+     */
     private int savedReciter() {
-        int index = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(PREF_RECITER, 0);
-        return (index >= 0 && index < RECITERS.length) ? index : 0;
+        Object stored = getSharedPreferences(PREFS, MODE_PRIVATE).getAll().get(PREF_RECITER);
+        String folder = null;
+        if (stored instanceof String) {
+            folder = (String) stored;
+        } else if (stored instanceof Integer) {
+            int old = (Integer) stored;
+            if (old >= 0 && old < LEGACY_RECITER_FOLDERS.length) {
+                folder = LEGACY_RECITER_FOLDERS[old];
+            }
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString(PREF_RECITER, folder == null ? RECITERS[0][1] : folder).apply();
+        }
+        if (folder != null) {
+            for (int i = 0; i < RECITERS.length; i++) {
+                if (RECITERS[i][1].equals(folder)) {
+                    return i;
+                }
+            }
+        }
+        return 0;
     }
 
     /** The reciter picker, with the last choice preselected. */
@@ -1134,11 +1185,20 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             final int index = i;
             row.setOnClickListener(v -> {
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                        .putInt(PREF_RECITER, index).apply();
+                        .putString(PREF_RECITER, RECITERS[index][1]).apply();
                 dialog.dismiss();
                 startRecitation(sura, ayah, index);
             });
             list.addView(row);
+        }
+        // twenty entries no longer fit on one sheet: open on the chosen one, so reopening the
+        // picker shows what is playing now instead of the top of the list
+        final View chosen = list.getChildAt(current);
+        final ScrollView scroller = list.getParent() instanceof ScrollView
+                ? (ScrollView) list.getParent() : null;
+        if (chosen != null && scroller != null) {
+            final int top = Math.max(0, chosen.getTop() - Math.round(8 * density));
+            scroller.post(() -> scroller.smoothScrollTo(0, top));
         }
         dialog.show();
     }
