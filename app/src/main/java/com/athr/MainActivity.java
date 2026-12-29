@@ -1157,6 +1157,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         playingAyah = ayah;
         recitationWanted = true;
         playCurrentAyah();
+        // The pill was hidden when this reader was inflated, so it has never been measured
+        // and placed. Show it now and again after the view has had its layout pass: the
+        // state is already set, so this is a refresh, not a second copy of the logic.
+        final View bar = recitationBar;
+        if (bar != null) {
+            bar.post(this::updateRecitationBar);
+        }
     }
 
     /**
@@ -1254,7 +1261,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         playingSura = 0;
         playingAyah = 0;
         if (recitationBar != null) {
-            recitationBar.setVisibility(View.GONE);
+            recitationBar.setVisibility(View.INVISIBLE);
         }
         highlightPlayingAyah();
     }
@@ -1274,7 +1281,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         playingSura = 0;
         playingAyah = 0;
         if (recitationBar != null) {
-            recitationBar.setVisibility(View.GONE);
+            recitationBar.setVisibility(View.INVISIBLE);
         }
         if (readerAdapter != null) {
             readerAdapter.clearPlaying();
@@ -1290,10 +1297,22 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
         if (playingSura == 0) {
             Log.d(TAG, "pill hidden: no ayah playing");
-            recitationBar.setVisibility(View.GONE);
+            recitationBar.setVisibility(View.INVISIBLE);
             return;
         }
+        // A child that was hidden when its parent was inflated has never been measured,
+        // and setting it VISIBLE alone left it at zero size until the reader was inflated
+        // again on the next page change. INVISIBLE keeps it measured and placed, so this
+        // flip only needs a draw; the explicit requestLayout covers the first time, when
+        // the bar was still GONE in the layout.
+        boolean wasHidden = recitationBar.getVisibility() != View.VISIBLE;
         recitationBar.setVisibility(View.VISIBLE);
+        if (wasHidden) {
+            View barParent = (View) recitationBar.getParent();
+            if (barParent != null) {
+                barParent.requestLayout();
+            }
+        }
         recitationBar.bringToFront();
         recitationRef.setText(db.suraName(playingSura) + " " + arabic(playingAyah));
         if (recitationReciter != null) {
