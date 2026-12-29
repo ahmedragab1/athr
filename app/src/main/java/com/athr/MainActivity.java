@@ -25,6 +25,7 @@ import android.view.MotionEvent;
 import android.os.Bundle;
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.StaticLayout;
 import android.text.style.ForegroundColorSpan;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -1154,8 +1155,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
                 int ink = androidx.core.content.res.ResourcesCompat.getColor(
                         context.getResources(), R.color.ink, null);
-                int gold = androidx.core.content.res.ResourcesCompat.getColor(
-                        context.getResources(), R.color.gold, null);
+                int medallion = androidx.core.content.res.ResourcesCompat.getColor(
+                        context.getResources(), R.color.medallion, null);
+                int bannerInk = androidx.core.content.res.ResourcesCompat.getColor(
+                        context.getResources(), R.color.green_dark, null);
 
                 lines.removeAllViews();
                 for (int i = 0; i < slots.length(); i++) {
@@ -1171,16 +1174,43 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
                     if ("t".equals(kind)) {
                         Line line = buildLine(slot.optString(1), slot.optString(2),
-                                slot.optJSONArray(3), slot.optJSONArray(4), colors, gold, sizePx);
+                                slot.optJSONArray(3), slot.optJSONArray(4), colors, medallion, sizePx);
                         row.setTypeface(typeface);
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                         row.setText(line.text);
                         row.setTag(line.ranges);
                     } else if ("h".equals(kind)) {
-                        row.setText("سورة " + slot.optString(1));
-                        row.setTypeface(typeface, Typeface.BOLD);
-                        row.setTextSize(TypedValue.COMPLEX_UNIT_PX, 12f * density);
-                        row.setTextColor(gold);
+                        // The surah banner: a green band across the page with the name on a
+                        // lighter cartouche in the middle. The name comes from the page data
+                        // and the band fills the same inner width as the text lines, because
+                        // it is laid out in the same column they are.
+                        LinearLayout band = new LinearLayout(context);
+                        band.setLayoutParams(new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                        band.setOrientation(LinearLayout.HORIZONTAL);
+                        band.setGravity(android.view.Gravity.CENTER);
+                        band.setBackgroundResource(R.drawable.sura_banner);
+
+                        TextView name = new TextView(context);
+                        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT);
+                        nameParams.topMargin = Math.round(6 * density);
+                        nameParams.bottomMargin = Math.round(6 * density);
+                        name.setLayoutParams(nameParams);
+                        name.setBackgroundResource(R.drawable.sura_cartouche);
+                        name.setGravity(android.view.Gravity.CENTER);
+                        name.setIncludeFontPadding(false);
+                        name.setSingleLine(true);
+                        name.setPadding(Math.round(24 * density), 0, Math.round(24 * density), 0);
+                        name.setTypeface(typeface, Typeface.BOLD);
+                        name.setTextSize(TypedValue.COMPLEX_UNIT_PX, 17f * density);
+                        name.setTextColor(bannerInk);
+                        name.setText("سُورَةُ " + slot.optString(1));
+                        band.addView(name);
+
+                        lines.addView(band);
+                        continue;
                     } else if ("b".equals(kind)) {
                         row.setTypeface(typeface);
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx * 0.85f);
@@ -1238,14 +1268,20 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             /** Size used for the first layout, replaced before the page is drawn. */
             static final float PROVISIONAL_SIZE = 16f;
 
-            /** The placeholder a medallion replaces. */
-            static final String MEDALLION_SLOT = "\u2009";
+            /**
+             * Synthetic emboldening, as a fraction of the text size. The KFGQPC Hafs
+             * edition ships a single weight (OS/2 usWeightClass 400, no bold face), so
+             * the letters are thickened by stroking their own outline. The stroke is
+             * about 1.8% of the size: enough to read as bolder, small enough that the
+             * harakat keep their shape instead of filling in.
+             */
+            static final float EMBOLDEN = 0.018f;
 
             /**
-             * Sizes and stretches every text line against one width: the width the line
-             * views are actually laid out in. The same number drives both the text size
-             * and the justification, so the block can neither overflow the frame nor
-             * fall short of it.
+             * Sizes, thickens and stretches every text line against one width: the width
+             * the line views are actually laid out in. Every number comes from measuring
+             * the real text with the same paint the row draws with, so the drawn left
+             * edge of every line stays inside the inner box.
              *
              * @return true when something changed and the page has to be laid out again
              */
@@ -1264,28 +1300,38 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     return false;
                 }
 
+                float density = lines.getResources().getDisplayMetrics().density;
+                // Half a dp kept free at the edge, on top of the stroke, so anti-aliasing
+                // and pixel rounding can never put a glyph over the border.
+                float edge = 0.5f * density;
+
                 TextPaint measure = new TextPaint(Paint.ANTI_ALIAS_FLAG);
                 measure.setTypeface(typeface);
                 measure.setLetterSpacing(0f);
+                measure.setStyle(Paint.Style.FILL_AND_STROKE);
+                measure.setStrokeJoin(Paint.Join.ROUND);
                 measure.setTextSize(100f);
-                float scale = Float.MAX_VALUE;
+                measure.setStrokeWidth(100f * EMBOLDEN);
+
+                float widest = 0f;
                 for (int i = 0; i < lines.getChildCount(); i++) {
                     TextView row = textRow(lines.getChildAt(i));
                     if (row == null) {
                         continue;
                     }
-                    float natural = naturalWidth(measure, row.getText().toString());
-                    if (natural > 0f) {
-                        scale = Math.min(scale, width / natural);
-                    }
+                    widest = Math.max(widest, drawnWidth(row.getText(), measure, width));
                 }
-                if (scale == Float.MAX_VALUE) {
+                if (widest <= 0f) {
                     return false;
                 }
-                float density = lines.getResources().getDisplayMetrics().density;
-                // a hair under the fit, so rounding can never push a glyph over the border
-                float sizePx = 100f * scale * 0.995f;
+                // drawn width and stroke both scale with the size, so solve for the size
+                // whose line plus its stroke fits inside the box
+                float sizePx = (width - edge) / (widest / 100f + EMBOLDEN);
                 sizePx = Math.max(9f * density, Math.min(sizePx, 23f * density));
+                float strokePx = sizePx * EMBOLDEN;
+                // the stretch stops a whole stroke short of the border: half of it is drawn
+                // outside the glyph edge on each side
+                float target = width - strokePx - edge;
 
                 for (int i = 0; i < lines.getChildCount(); i++) {
                     View child = lines.getChildAt(i);
@@ -1295,7 +1341,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         if (child instanceof TextView) {
                             TextView other = (TextView) child;
                             if (BASMALA.contentEquals(other.getText())) {
-                                other.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx * 0.85f);
+                                float small = sizePx * 0.85f;
+                                other.setTextSize(TypedValue.COMPLEX_UNIT_PX, small);
+                                thicken(other, small * EMBOLDEN);
                             }
                         }
                         continue;
@@ -1305,21 +1353,42 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         continue;
                     }
                     row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
+                    thicken(row, strokePx);
+
                     measure.setTextSize(sizePx);
-                    float natural = naturalWidth(measure, text);
-                    float slack = width - natural;
-                    if (slack <= 0f) {
-                        row.setLetterSpacing(0f);
-                        continue;
-                    }
-                    // letterSpacing is charged per character, so count what the paint
-                    // actually charges for instead of guessing from the string length.
-                    measure.setLetterSpacing(1f);
-                    float perEm = measure.measureText(text) - natural;
+                    measure.setStrokeWidth(strokePx);
                     measure.setLetterSpacing(0f);
-                    row.setLetterSpacing(perEm > 0f ? slack / perEm : 0f);
+                    float natural = drawnWidth(row.getText(), measure, width);
+                    float slack = target - natural;
+                    float spacing = 0f;
+                    if (slack > 0f) {
+                        // how much one unit of letterSpacing adds to this line, measured
+                        // on the paint rather than assumed from the string length
+                        measure.setLetterSpacing(1f);
+                        float perUnit = drawnWidth(row.getText(), measure, width) - natural;
+                        measure.setLetterSpacing(0f);
+                        if (perUnit > 0f) {
+                            spacing = slack / perUnit;
+                            measure.setLetterSpacing(spacing);
+                            float drawn = drawnWidth(row.getText(), measure, width);
+                            if (drawn > target) {
+                                // one linear correction against the width actually drawn
+                                spacing = spacing * (slack / (drawn - natural));
+                            }
+                            measure.setLetterSpacing(0f);
+                        }
+                    }
+                    row.setLetterSpacing(spacing);
                 }
                 return true;
+            }
+
+            /** Thickens a row's letters by stroking their own outline. */
+            private static void thicken(TextView row, float strokePx) {
+                TextPaint paint = row.getPaint();
+                paint.setStyle(Paint.Style.FILL_AND_STROKE);
+                paint.setStrokeJoin(Paint.Join.ROUND);
+                paint.setStrokeWidth(Math.max(0f, strokePx));
             }
 
             /** The text lines carry their ayah ranges; headers and the basmala do not. */
@@ -1330,21 +1399,26 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 return (TextView) child;
             }
 
-            /** Width of a line as drawn, medallions included at their real size. */
-            private static float naturalWidth(TextPaint measure, String text) {
-                if (text.isEmpty()) {
+            /**
+             * Width of a line as it is actually drawn, measured through a real layout so
+             * the ayah medallions and the letter spacing are both included.
+             */
+            private static float drawnWidth(CharSequence text, TextPaint paint, int width) {
+                if (text == null || text.length() == 0) {
                     return 0f;
                 }
-                float size = measure.getTextSize();
-                float slot = measure.measureText(MEDALLION_SLOT);
-                int medallions = 0;
-                for (int i = 0; i < text.length(); i++) {
-                    if (text.charAt(i) == '\u2009') {
-                        medallions++;
-                    }
+                int bound = Math.max(width * 4, 2000);
+                StaticLayout layout = StaticLayout.Builder
+                        .obtain(text, 0, text.length(), paint, bound)
+                        .setIncludePad(false)
+                        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                        .build();
+                float widest = 0f;
+                for (int i = 0; i < layout.getLineCount(); i++) {
+                    widest = Math.max(widest, layout.getLineWidth(i));
                 }
-                return measure.measureText(text)
-                        + medallions * (size * AyahMedallionSpan.SCALE - slot);
+                return widest;
             }
 
             /** The coloured line plus the ayah ranges in the rendered string. */

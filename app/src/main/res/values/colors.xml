@@ -7,8 +7,12 @@
     <color name="gold">#C9A227</color>
     <color name="gold_light">#E8C766</color>
     <color name="gold_soft">#F6EBCB</color>
-    <color name="paper">#FBF8F0</color>
+    <color name="paper">#F6F5F1</color>
     <color name="white">#FFFFFFFF</color>
+    <!-- sampled from the reference page: the ayah medallions and the surah banner -->
+    <color name="medallion">#3C7A5E</color>
+    <color name="banner_green">#315C49</color>
+    <color name="banner_pattern">#26503E</color>
     <color name="ink">#16211C</color>
     <color name="muted">#6B7A72</color>
     <color name="line">#E4E0D4</color>
