@@ -1308,7 +1308,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         playerPill = new PopupWindow(content,
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         playerPill.setFocusable(false);
-        playerPill.setOutsideTouchable(true);
+        // no outside-touch dismissal: an outside touch is not watched at all, so a tap on
+        // the page reaches the page (an ayah sheet opens) and the pill stays for the whole
+        // recitation. The window is not focusable, so it is not touch-modal either.
+        playerPill.setOutsideTouchable(false);
         playerPill.setTouchable(true);
         playerPill.setBackgroundDrawable(null);
         playerPill.setElevation(8 * getResources().getDisplayMetrics().density);
@@ -1317,7 +1320,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     }
 
     private void showPlayerPill(int offset) {
-        View anchor = findViewById(R.id.root);
+        // screen_container ends where the bottom navigation begins, so the 38dp is measured
+        // from the bottom of the reader area, not from the bottom of the window
+        View anchor = findViewById(R.id.screen_container);
         if (anchor == null || anchor.getWindowToken() == null) {
             Log.d(TAG, "pill popup: no window token yet, will retry on attach");
             if (anchor != null) {
@@ -1341,13 +1346,25 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     ViewGroup.LayoutParams.WRAP_CONTENT);
             return;
         }
+        // showAtLocation places the window from the display frame, so the anchor's bottom is
+        // converted into a distance from that frame: whatever sits below screen_container
+        // (the bottom navigation, when it is shown) is added to the offset
+        View activityRoot = findViewById(R.id.root);
+        int[] rootLocation = new int[2];
+        int[] anchorLocation = new int[2];
+        activityRoot.getLocationOnScreen(rootLocation);
+        anchor.getLocationOnScreen(anchorLocation);
+        int belowAnchor = Math.max(0, (rootLocation[1] + activityRoot.getHeight())
+                - (anchorLocation[1] + anchor.getHeight()));
+        int y = offset + belowAnchor;
         try {
-            playerPill.showAtLocation(anchor, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, offset);
+            playerPill.showAtLocation(anchor, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, y);
         } catch (RuntimeException failed) {
             Log.d(TAG, "pill popup could not show: " + failed);
             return;
         }
-        Log.d(TAG, "pill popup shown: offset=" + offset + " showing=" + playerPill.isShowing());
+        Log.d(TAG, "pill popup shown: offset=" + offset + " belowAnchor=" + belowAnchor
+                + " y=" + y + " showing=" + playerPill.isShowing());
         recitationBar.post(() -> Log.d(TAG, "pill popup laid out: w=" + recitationBar.getWidth()
                 + " h=" + recitationBar.getHeight() + " showing=" + playerPill.isShowing()));
     }
