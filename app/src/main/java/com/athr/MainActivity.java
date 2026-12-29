@@ -1101,7 +1101,26 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 new ByteArrayInputStream(data), "UTF-8"));
     }
 
+    /**
+     * Reads an asset whatever aapt2 did to its name. The toolchain may drop the .gz
+     * suffix inside the APK, or keep the suffix, or rename the entry, so the name is
+     * never trusted: every candidate that could be this asset is tried in turn.
+     */
     static byte[] readAsset(AssetManager assets, String assetPath) {
+        for (String candidate : assetCandidates(assets, assetPath)) {
+            byte[] data = readAssetExactly(assets, candidate);
+            if (data != null) {
+                if (!candidate.equals(assetPath)) {
+                    Log.d(TAG, "asset " + assetPath + " opened as " + candidate);
+                }
+                return data;
+            }
+        }
+        Log.w(TAG, "asset missing: " + assetPath);
+        return null;
+    }
+
+    private static byte[] readAssetExactly(AssetManager assets, String assetPath) {
         try (InputStream in = assets.open(assetPath);
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[8192];
@@ -1113,6 +1132,46 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         } catch (IOException missing) {
             return null;
         }
+    }
+
+    /** The exact name, the name without .gz, then anything in the folder with that stem. */
+    static List<String> assetCandidates(AssetManager assets, String assetPath) {
+        List<String> candidates = new ArrayList<>(4);
+        candidates.add(assetPath);
+        String base = assetPath;
+        while (base.endsWith(".gz")) {
+            base = base.substring(0, base.length() - 3);
+            if (!candidates.contains(base)) {
+                candidates.add(base);
+            }
+        }
+        int slash = assetPath.lastIndexOf('/');
+        String folder = slash > 0 ? assetPath.substring(0, slash) : "";
+        String name = slash > 0 ? assetPath.substring(slash + 1) : assetPath;
+        String stem = name;
+        while (true) {
+            int dot = stem.lastIndexOf('.');
+            if (dot <= 0) {
+                break;
+            }
+            stem = stem.substring(0, dot);
+        }
+        try {
+            String[] entries = assets.list(folder);
+            if (entries != null) {
+                for (String entry : entries) {
+                    if (entry.equals(stem) || entry.startsWith(stem + ".")) {
+                        String candidate = folder.isEmpty() ? entry : folder + "/" + entry;
+                        if (!candidates.contains(candidate)) {
+                            candidates.add(candidate);
+                        }
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+            // no listing: the name candidates above still stand
+        }
+        return candidates;
     }
 
     static String arabic(int value) {
@@ -1863,7 +1922,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             database.execSQL("CREATE TABLE page (id INTEGER PRIMARY KEY, juz INTEGER NOT NULL,"
                     + " first_sura INTEGER NOT NULL, last_sura INTEGER NOT NULL,"
                     + " first_ayah INTEGER NOT NULL, slots TEXT NOT NULL)");
-            createAsbab(database);
             seed(database);
         }
 
@@ -1875,11 +1933,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 database.execSQL("CREATE TABLE IF NOT EXISTS page (id INTEGER PRIMARY KEY, juz INTEGER NOT NULL,"
                         + " first_sura INTEGER NOT NULL, last_sura INTEGER NOT NULL,"
                         + " first_ayah INTEGER NOT NULL, slots TEXT NOT NULL)");
-                seedPages(database);
+                seedStep("pages", () -> seedPages(database));
             }
             if (oldVersion < 3) {
-                createAsbab(database);
-                seedAsbab(database);
+                // same two steps onCreate runs, so a fresh install and an upgrade from 2
+                // end up with the same asbab table
+                seedStep("asbab table", () -> createAsbab(database));
+                seedStep("asbab", () -> seedAsbab(database));
             }
         }
 
@@ -1941,25 +2001,35 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
 
         private boolean assetExists(String path) {
-            try (java.io.InputStream in = context.getAssets().open(path)) {
-                return in != null;
-            } catch (IOException missing) {
-                return false;
-            }
+            return readAsset(context.getAssets(), path) != null;
         }
 
+        /**
+         * Seeds every table once, when the database file is created. Each step stands
+         * alone: a table whose asset is missing or renamed is logged and skipped, and
+         * the app still opens on whatever seeded.
+         */
         private void seed(SQLiteDatabase database) {
             database.beginTransaction();
             try {
-                seedSuras(database);
-                seedAyahs(database);
-                seedClasses(database);
-                seedSources(database);
-                seedPages(database);
-                seedAsbab(database);
+                seedStep("asbab table", () -> createAsbab(database));
+                seedStep("suras", () -> seedSuras(database));
+                seedStep("ayahs", () -> seedAyahs(database));
+                seedStep("tajweed classes", () -> seedClasses(database));
+                seedStep("tafsir sources", () -> seedSources(database));
+                seedStep("pages", () -> seedPages(database));
+                seedStep("asbab", () -> seedAsbab(database));
                 database.setTransactionSuccessful();
             } finally {
                 database.endTransaction();
+            }
+        }
+
+        private void seedStep(String name, Runnable step) {
+            try {
+                step.run();
+            } catch (Exception e) {
+                Log.e(TAG, "seed skipped: " + name, e);
             }
         }
 
