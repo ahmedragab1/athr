@@ -130,8 +130,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private TextView recitationReciter;
     private ImageView recitationToggle;
     private View recitationFooter;
-    /** The reader screen the player fields above were taken from. */
-    private View recitationScreen;
     private PageAdapter readerAdapter;
     private Typeface quranTypeface;
 
@@ -162,6 +160,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
         container = findViewById(R.id.screen_container);
         bottomNav = findViewById(R.id.bottom_nav);
+        bindPlayer();
         quranTypeface = ResourcesCompat.getFont(this, R.font.uthmanic_hafs);
         setScreen(inflate(R.layout.view_loading));
 
@@ -444,8 +443,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         readerAdapter = adapter;
         adapter.restorePlaying(playingSura, playingAyah);
 
-        // the player pill floats over the page, never in its flow
-        bindPlayer(view);
+        // the pill lives in the activity now; only the reader's own footer is read here
+        recitationFooter = view.findViewById(R.id.reader_bottom);
+        Log.d(TAG, "reader screen=" + System.identityHashCode(view)
+                + " adapter=" + System.identityHashCode(adapter)
+                + " list=" + System.identityHashCode(list)
+                + " listAdapter=" + System.identityHashCode(list.getAdapter()));
         final PagerSnapHelper snap = new PagerSnapHelper();
         snap.attachToRecyclerView(list);
 
@@ -1291,36 +1294,25 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
      * attached is not the one the fields came from: a stale pill is a pill that cannot be
      * shown, which is what made the first start in a reader do nothing.
      */
-    private void bindPlayer(View screen) {
-        recitationScreen = screen;
-        recitationBar = screen.findViewById(R.id.reader_player);
-        recitationRef = screen.findViewById(R.id.player_ref);
-        recitationReciter = screen.findViewById(R.id.player_reciter);
-        recitationToggle = screen.findViewById(R.id.player_toggle);
-        recitationFooter = screen.findViewById(R.id.reader_bottom);
+    private void bindPlayer() {
+        recitationBar = findViewById(R.id.reader_player);
+        recitationRef = findViewById(R.id.player_ref);
+        recitationReciter = findViewById(R.id.player_reciter);
+        recitationToggle = findViewById(R.id.player_toggle);
         if (recitationToggle != null) {
             recitationToggle.setOnClickListener(v -> toggleRecitation());
         }
-        View stop = screen.findViewById(R.id.player_stop);
+        View stop = findViewById(R.id.player_stop);
         if (stop != null) {
             stop.setOnClickListener(v -> stopRecitation());
         }
-        Log.d(TAG, "player bound: bar=" + (recitationBar != null) + " ref=" + (recitationRef != null)
-                + " reciter=" + (recitationReciter != null) + " toggle=" + (recitationToggle != null)
-                + " footer=" + (recitationFooter != null));
+        Log.d(TAG, "player bound from the activity: bar=" + (recitationBar != null)
+                + " ref=" + (recitationRef != null) + " reciter=" + (recitationReciter != null)
+                + " toggle=" + (recitationToggle != null)
+                + " barId=" + System.identityHashCode(recitationBar));
     }
 
     private void updateRecitationBar() {
-        // The pill that must be shown is the one on the screen that is attached now. If the
-        // fields came from an earlier reader screen, rebind instead of talking to a view
-        // that is no longer in the window.
-        View attached = container != null && container.getChildCount() > 0
-                ? container.getChildAt(0) : null;
-        if (attached != null && attached != recitationScreen
-                && attached.findViewById(R.id.reader_player) != null) {
-            Log.d(TAG, "player rebind: attached reader is not the one the pill was bound from");
-            bindPlayer(attached);
-        }
         if (recitationBar == null || recitationRef == null || recitationToggle == null) {
             Log.d(TAG, "pill: views missing bar=" + (recitationBar == null)
                     + " ref=" + (recitationRef == null) + " toggle=" + (recitationToggle == null)
@@ -1422,6 +1414,17 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             int[] onScreen = new int[2];
             recitationBar.getLocationOnScreen(onScreen);
             View decor = getWindow().getDecorView();
+            View attachedScreen = container != null && container.getChildCount() > 0
+                    ? container.getChildAt(0) : null;
+            RecyclerView drawn = attachedScreen == null ? null
+                    : (RecyclerView) attachedScreen.findViewById(R.id.ayah_list);
+            Log.d(TAG, "pill identity: bar=" + System.identityHashCode(recitationBar)
+                    + " parent=" + System.identityHashCode(recitationBar.getParent())
+                    + " attachedScreen=" + System.identityHashCode(attachedScreen)
+                    + " drawnAdapter=" + System.identityHashCode(drawn == null ? null : drawn.getAdapter())
+                    + " fieldAdapter=" + System.identityHashCode(readerAdapter)
+                    + " sameAdapter=" + (drawn != null && drawn.getAdapter() == readerAdapter)
+                    + " sameParent=" + (attachedScreen != null && recitationBar.getParent() == attachedScreen));
             Log.d(TAG, "pill debug: shown=" + recitationBar.isShown()
                     + " alpha=" + recitationBar.getAlpha()
                     + " z=" + recitationBar.getTranslationZ() + " elev=" + recitationBar.getElevation()
@@ -1429,7 +1432,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     + " onScreen=" + onScreen[0] + "," + onScreen[1]
                     + " decor=" + decor.getWidth() + "x" + decor.getHeight()
                     + " decorAt=" + decor.getTop()
-                    + " parentIsScreen=" + (recitationBar.getParent() == recitationScreen)
+                    + " parentId=" + System.identityHashCode(recitationBar.getParent())
                     + " childIndex=" + (recitationBar.getParent() instanceof ViewGroup
                             ? ((ViewGroup) recitationBar.getParent()).indexOfChild(recitationBar) : -1)
                     + " | " + chain);
@@ -1445,8 +1448,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     + " w=" + recitationBar.getWidth() + " h=" + recitationBar.getHeight()
                     + " top=" + recitationBar.getTop() + " bottom=" + recitationBar.getBottom()
                     + " attached=" + (recitationBar.getWindowToken() != null)
-                    + " sameScreen=" + (recitationScreen != null
-                            && recitationBar == recitationScreen.findViewById(R.id.reader_player))
+                    + " barId=" + System.identityHashCode(recitationBar)
                     + " parent=" + (parent == null ? "none" : parent.getClass().getSimpleName() + "@h" + parent.getHeight()));
         });
     }
