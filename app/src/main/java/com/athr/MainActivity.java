@@ -13,6 +13,10 @@ import android.database.sqlite.SQLiteOpenHelper;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.widget.PopupWindow;
+import android.view.Gravity;
+import android.util.DisplayMetrics;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.text.Layout;
@@ -413,6 +417,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     public boolean onSingleTapUp(MotionEvent event) {
                         return handleReaderTap(list, event.getX(), event.getY());
                     }
+
+                    @Override
+                    public void onLongPress(MotionEvent event) {
+                        // a word gloss, never the ayah sheet: the detector does not report
+                        // a single tap for a gesture it already reported as a long press
+                        handleReaderLongPress(list, event.getX(), event.getY());
+                    }
                 });
         // Returning false keeps the pager's own scrolling; the detector still sees
         // every event because the RecyclerView is the touch target.
@@ -446,6 +457,104 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
      * Resolves a tap to the ayah under the finger: which page is on screen, which
      * line of that page was hit, and which ayah covers the character offset.
      */
+    /**
+     * A long press resolves to one word and asks the database for its gloss. Nothing is
+     * shown when the word has none, and nothing is borrowed from a tafsir.
+     */
+    private boolean handleReaderLongPress(RecyclerView list, float x, float y) {
+        View item = list.findChildViewUnder(x, y);
+        if (item == null) {
+            return false;
+        }
+        View container = item.findViewById(R.id.page_lines);
+        if (!(container instanceof LinearLayout)) {
+            return false;
+        }
+        LinearLayout lines = (LinearLayout) container;
+        int[] listLocation = new int[2];
+        list.getLocationOnScreen(listLocation);
+        for (int i = 0; i < lines.getChildCount(); i++) {
+            View child = lines.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) {
+                continue;
+            }
+            int[] childLocation = new int[2];
+            child.getLocationOnScreen(childLocation);
+            int top = childLocation[1] - listLocation[1];
+            if (y < top || y > top + child.getHeight()) {
+                continue;
+            }
+            if (!(child instanceof TextView) || !(child.getTag() instanceof PageAdapter.Line)) {
+                return false;
+            }
+            TextView row = (TextView) child;
+            PageAdapter.Line line = (PageAdapter.Line) child.getTag();
+            Layout layout = row.getLayout();
+            if (layout == null || line.words == null || line.words.length == 0) {
+                return false;
+            }
+            float localX = x - (childLocation[0] - listLocation[0]);
+            localX = Math.max(0f, Math.min(localX, Math.max(0, row.getWidth() - 1)));
+            int offset = layout.getOffsetForHorizontal(0, localX);
+            for (int[] word : line.words) {
+                if (offset < word[0] || offset > word[1]) {
+                    continue;
+                }
+                WordMeaning meaning = db.wordMeaning(word[2], word[3], word[4]);
+                if (meaning == null) {
+                    // no gloss for this word: show nothing at all
+                    return true;
+                }
+                showWordMeaning(list, row, childLocation, layout, word[0], word[1], meaning);
+                return true;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    /**
+     * The gloss, in a small box above the pressed word, kept inside the screen edges. If
+     * there is no room above, it opens below the word instead.
+     */
+    private void showWordMeaning(RecyclerView list, TextView row, int[] rowOnScreen,
+                                 Layout layout, int startOffset, int endOffset,
+                                 WordMeaning meaning) {
+        View box = LayoutInflater.from(this).inflate(R.layout.popup_word_meaning, null);
+        ((TextView) box.findViewById(R.id.meaning_text)).setText(meaning.meaning);
+        ((TextView) box.findViewById(R.id.meaning_book)).setText(meaning.bookName);
+
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        float density = metrics.density;
+        int margin = Math.round(12 * density);
+        int gap = Math.round(8 * density);
+        int maxWidth = metrics.widthPixels - margin * 2;
+        box.measure(View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int width = Math.min(box.getMeasuredWidth(), maxWidth);
+        int height = box.getMeasuredHeight();
+
+        float first = layout.getPrimaryHorizontal(startOffset);
+        float last = layout.getPrimaryHorizontal(endOffset);
+        int wordLeft = rowOnScreen[0] + Math.round(Math.min(first, last));
+        int wordRight = rowOnScreen[0] + Math.round(Math.max(first, last));
+        int wordTop = rowOnScreen[1];
+        int wordBottom = wordTop + row.getHeight();
+
+        int popupX = (wordLeft + wordRight) / 2 - width / 2;
+        popupX = Math.max(margin, Math.min(popupX, metrics.widthPixels - width - margin));
+        int popupY = wordTop - height - gap;
+        if (popupY < margin) {
+            popupY = wordBottom + gap;
+        }
+
+        PopupWindow popup = new PopupWindow(box, width, height);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(6 * density);
+        popup.showAtLocation(list, Gravity.NO_GRAVITY, popupX, popupY);
+    }
+
     private boolean handleReaderTap(RecyclerView list, float x, float y) {
         View item = list.findChildViewUnder(x, y);
         if (item == null) {
@@ -472,11 +581,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 continue;
             }
             Object tag = child.getTag();
-            if (!(tag instanceof int[][])) {
+            if (!(tag instanceof PageAdapter.Line)) {
                 Log.d(TAG, "tap: line " + i + " carries no ayah ranges");
                 return false;
             }
-            int[][] ranges = (int[][]) tag;
+            int[][] ranges = ((PageAdapter.Line) tag).ranges;
             if (!(child instanceof TextView)) {
                 return false;
             }
@@ -1223,6 +1332,15 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         String text;
     }
 
+    /** One word gloss, as one book gives it, for a span of words in an ayah. */
+    static class WordMeaning {
+        int bookId;
+        String bookName;
+        String meaning;
+        int from;
+        int to;
+    }
+
     /** One sabab al-nuzul report for an ayah, as one book tells it. */
     static class Asbab {
         int bookId;
@@ -1249,6 +1367,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         private final Map<Integer, Integer> colors;
         private final Typeface typeface;
         private final PageActions actions;
+        /** ayah text split into words, keyed "sura:ayah"; the count the data uses. */
+        private final Map<String, String[]> ayahWordCache = new HashMap<>();
 
         PageAdapter(DbHelper db, Map<Integer, Integer> colors, Typeface typeface,
                     PageActions actions, RecyclerView list) {
@@ -1344,11 +1464,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
                     if ("t".equals(kind)) {
                         Line line = buildLine(slot.optString(1), slot.optString(2),
-                                slot.optJSONArray(3), slot.optJSONArray(4), colors, medallion, sizePx);
+                                slot.optJSONArray(3), slot.optJSONArray(4), colors, medallion, sizePx,
+                                db, ayahWordCache);
                         row.setTypeface(typeface);
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                         row.setText(line.text);
-                        row.setTag(line.ranges);
+                        row.setTag(line);
                     } else if ("h".equals(kind)) {
                         // The surah banner: a green band across the page with the name on a
                         // lighter cartouche in the middle. The name comes from the page data
@@ -1563,7 +1684,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
             /** The text lines carry their ayah ranges; headers and the basmala do not. */
             private static TextView textRow(View child) {
-                if (!(child instanceof TextView) || !(child.getTag() instanceof int[][])) {
+                if (!(child instanceof TextView) || !(child.getTag() instanceof PageAdapter.Line)) {
                     return null;
                 }
                 return (TextView) child;
@@ -1591,10 +1712,136 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 return widest;
             }
 
+            /**
+             * Maps every rendered word of the line to its ayah and to its 1-based position
+             * in that ayah, counted over the whitespace-separated words of the stored ayah
+             * text. The count comes from the ayah, not from the line, so an ayah that runs
+             * over several lines or pages keeps one continuous numbering: the first word of
+             * the next line is found by matching the line's words against the ayah's words
+             * at or after the position the previous line stopped at.
+             */
+            static int[][] buildWordSpans(String text, JSONArray segments, int[] ends, int placed,
+                                          DbHelper db, Map<String, String[]> cache) {
+                if (segments == null || db == null || cache == null) {
+                    return new int[0][];
+                }
+                List<int[]> spans = new ArrayList<>();
+                Map<Integer, Integer> cursor = new HashMap<>();
+                for (int i = 0; i < segments.length(); i++) {
+                    JSONArray segment = segments.optJSONArray(i);
+                    if (segment == null || segment.length() < 4) {
+                        continue;
+                    }
+                    int sura = segment.optInt(2);
+                    int ayah = segment.optInt(3);
+                    int from = Math.max(0, Math.min(segment.optInt(0), text.length()));
+                    int to = Math.max(from, Math.min(segment.optInt(1), text.length() - 1));
+                    if (to < from) {
+                        continue;
+                    }
+                    String[] ayahWords = ayahWords(db, cache, sura, ayah);
+                    if (ayahWords.length == 0) {
+                        continue;
+                    }
+                    List<int[]> tokens = tokens(text, from, to);
+                    if (tokens.isEmpty()) {
+                        continue;
+                    }
+                    String[] portion = new String[tokens.size()];
+                    for (int k = 0; k < tokens.size(); k++) {
+                        int[] token = tokens.get(k);
+                        portion[k] = text.substring(token[0], token[1]);
+                    }
+                    int key = sura * 1000 + ayah;
+                    Integer seen = cursor.get(key);
+                    int found = align(ayahWords, portion, seen == null ? 0 : seen);
+                    if (found < 0) {
+                        found = align(ayahWords, portion, 0);
+                    }
+                    if (found < 0) {
+                        // the line's text and the ayah's text disagree here; no gloss is
+                        // better than a gloss on the wrong word
+                        continue;
+                    }
+                    for (int k = 0; k < tokens.size(); k++) {
+                        int[] token = tokens.get(k);
+                        int start = token[0] + shiftFor(token[0], ends, placed);
+                        int end = (token[1] - 1) + shiftFor(token[1] - 1, ends, placed);
+                        if (end < start) {
+                            continue;
+                        }
+                        spans.add(new int[]{start, end, sura, ayah, found + k + 1});
+                    }
+                    cursor.put(key, found + portion.length);
+                }
+                return spans.toArray(new int[0][]);
+            }
+
+            /** Whitespace-separated tokens of text[from..to], as {start, endExclusive}. */
+            private static List<int[]> tokens(String text, int from, int to) {
+                List<int[]> out = new ArrayList<>();
+                int i = from;
+                while (i <= to) {
+                    while (i <= to && Character.isWhitespace(text.charAt(i))) {
+                        i++;
+                    }
+                    int start = i;
+                    while (i <= to && !Character.isWhitespace(text.charAt(i))) {
+                        i++;
+                    }
+                    if (i > start) {
+                        out.add(new int[]{start, i});
+                    }
+                }
+                return out;
+            }
+
+            /** First index at or after `from` where the portion sits in the ayah, or -1. */
+            private static int align(String[] ayahWords, String[] portion, int from) {
+                for (int start = Math.max(0, from);
+                     start + portion.length <= ayahWords.length; start++) {
+                    boolean same = true;
+                    for (int k = 0; k < portion.length; k++) {
+                        if (!ayahWords[start + k].equals(portion[k])) {
+                            same = false;
+                            break;
+                        }
+                    }
+                    if (same) {
+                        return start;
+                    }
+                }
+                return -1;
+            }
+
+            private static String[] ayahWords(DbHelper db, Map<String, String[]> cache,
+                                              int sura, int ayah) {
+                String key = sura + ":" + ayah;
+                String[] cached = cache.get(key);
+                if (cached != null) {
+                    return cached;
+                }
+                String text = db.ayahText(sura, ayah);
+                String[] words = new String[0];
+                if (text != null) {
+                    String trimmed = text.trim();
+                    if (!trimmed.isEmpty()) {
+                        words = trimmed.split("\\s+");
+                    }
+                }
+                if (cache.size() > 4000) {
+                    cache.clear();
+                }
+                cache.put(key, words);
+                return words;
+            }
+
             /** The coloured line plus the ayah ranges in the rendered string. */
             static class Line {
                 CharSequence text;
                 int[][] ranges;
+                /** {start, end, sura, ayah, wordIndex} per rendered word, in reading order. */
+                int[][] words;
             }
 
             /**
@@ -1603,7 +1850,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
              * resolved to the ayah under the finger.
              */
             static Line buildLine(String text, String packed, JSONArray segments, JSONArray badges,
-                                  Map<Integer, Integer> colors, int badgeColor, float sizePx) {
+                                  Map<Integer, Integer> colors, int badgeColor, float sizePx,
+                                  DbHelper db, Map<String, String[]> wordCache) {
                 Line out = new Line();
                 int badgeCount = badges == null ? 0 : badges.length();
                 int[] ends = new int[badgeCount];
@@ -1686,6 +1934,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 }
                 out.ranges = new int[filled][];
                 System.arraycopy(ranges, 0, out.ranges, 0, filled);
+                out.words = buildWordSpans(text, segments, ends, placed, db, wordCache);
                 return out;
             }
 
@@ -1912,7 +2161,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         private boolean seeding;
 
         DbHelper(Context context) {
-            super(context, "quran.db", null, 4);
+            super(context, "quran.db", null, 5);
             this.context = context;
             // heal whatever a previous launch could not seed, before the UI reads anything
             ensureSeeded();
@@ -1957,7 +2206,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         + " first_ayah INTEGER NOT NULL, slots TEXT NOT NULL)");
                 runStep(database, "pages", () -> seedPages(database));
             }
-            if (oldVersion < 4) {
+            if (oldVersion < 5) {
                 markExistingSeeds(database);
                 ensureSeeded(database);
             }
@@ -1969,6 +2218,56 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     + " ayah INTEGER NOT NULL, book_id INTEGER NOT NULL, book_name TEXT NOT NULL,"
                     + " text TEXT NOT NULL)");
             database.execSQL("CREATE INDEX IF NOT EXISTS index_asbab_surah_ayah ON asbab(surah, ayah)");
+        }
+
+        /** Word glosses: one row covers a span of words inside one ayah. */
+        private void createWordMeaning(SQLiteDatabase database) {
+            database.execSQL("CREATE TABLE IF NOT EXISTS word_meaning (surah INTEGER NOT NULL,"
+                    + " ayah INTEGER NOT NULL, word_from INTEGER NOT NULL, word_to INTEGER NOT NULL,"
+                    + " meaning TEXT NOT NULL, book_id INTEGER NOT NULL, book_name TEXT NOT NULL)");
+            database.execSQL("CREATE INDEX IF NOT EXISTS index_word_meaning_ayah"
+                    + " ON word_meaning(surah, ayah)");
+        }
+
+        /**
+         * Loads seed/word_meaning.jsonl.gz when the build carries it. Without the asset the
+         * table stays empty and a long press simply shows nothing.
+         */
+        private void seedWordMeaning(SQLiteDatabase database) {
+            if (!assetExists("seed/word_meaning.jsonl.gz")) {
+                return;
+            }
+            database.beginTransaction();
+            try {
+                try (BufferedReader reader = openGzip("seed/word_meaning.jsonl.gz")) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        if (line.isEmpty()) {
+                            continue;
+                        }
+                        try {
+                            JSONObject row = new JSONObject(line);
+                            ContentValues values = new ContentValues();
+                            values.put("surah", row.getInt("surah"));
+                            values.put("ayah", row.getInt("ayah"));
+                            values.put("word_from", row.getInt("word_from"));
+                            values.put("word_to", row.getInt("word_to"));
+                            values.put("meaning", row.getString("meaning"));
+                            values.put("book_id", row.getInt("book_id"));
+                            values.put("book_name", row.getString("book_name"));
+                            database.insertWithOnConflict("word_meaning", null, values,
+                                    SQLiteDatabase.CONFLICT_REPLACE);
+                        } catch (Exception badRow) {
+                            Log.w(TAG, "word meaning row skipped: " + badRow.getMessage());
+                        }
+                    }
+                }
+                database.setTransactionSuccessful();
+            } catch (IOException e) {
+                Log.e(TAG, "seed/word_meaning.jsonl.gz: " + e.getMessage(), e);
+            } finally {
+                database.endTransaction();
+            }
         }
 
         /**
@@ -2052,6 +2351,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             database.execSQL("CREATE TABLE IF NOT EXISTS seed_step (name TEXT PRIMARY KEY,"
                     + " done_at INTEGER NOT NULL)");
             createAsbab(database);
+            createWordMeaning(database);
             database.beginTransaction();
             try {
                 runStep(database, "suras", () -> seedSuras(database));
@@ -2060,6 +2360,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 runStep(database, "tafsir sources", () -> seedSources(database));
                 runStep(database, "pages", () -> seedPages(database));
                 runStep(database, "asbab", () -> seedAsbab(database));
+                runStep(database, "word meanings", () -> seedWordMeaning(database));
                 database.setTransactionSuccessful();
             } finally {
                 database.endTransaction();
@@ -2097,8 +2398,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
          * them as done instead of reading six thousand ayahs again.
          */
         private void markExistingSeeds(SQLiteDatabase database) {
-            String[] names = {"suras", "ayahs", "tajweed classes", "tafsir sources", "pages", "asbab"};
-            String[] tables = {"sura", "ayah", "tajweed_class", "tafsir_source", "page", "asbab"};
+            String[] names = {"suras", "ayahs", "tajweed classes", "tafsir sources", "pages",
+                    "asbab", "word meanings"};
+            String[] tables = {"sura", "ayah", "tajweed_class", "tafsir_source", "page", "asbab",
+                    "word_meaning"};
             for (int i = 0; i < names.length; i++) {
                 if (rowCount(database, tables[i]) > 0 && !isSeeded(database, names[i])) {
                     ContentValues done = new ContentValues();
@@ -2320,6 +2623,39 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 }
             }
             return null;
+        }
+
+        /**
+         * The gloss covering this word, preferring book 1 and falling back to book 2.
+         * Null when the word has no gloss.
+         */
+        WordMeaning wordMeaning(int sura, int ayah, int word) {
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT book_id, book_name, meaning, word_from, word_to FROM word_meaning"
+                            + " WHERE surah = ? AND ayah = ? AND word_from <= ? AND word_to >= ?"
+                            + " ORDER BY book_id LIMIT 1",
+                    new String[]{String.valueOf(sura), String.valueOf(ayah),
+                            String.valueOf(word), String.valueOf(word)})) {
+                if (cursor.moveToFirst()) {
+                    WordMeaning out = new WordMeaning();
+                    out.bookId = cursor.getInt(0);
+                    out.bookName = cursor.getString(1);
+                    out.meaning = cursor.getString(2);
+                    out.from = cursor.getInt(3);
+                    out.to = cursor.getInt(4);
+                    return out;
+                }
+            }
+            return null;
+        }
+
+        /** The stored Uthmani text of one ayah, which is what word positions count over. */
+        String ayahText(int sura, int ayah) {
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT text FROM ayah WHERE sura = ? AND ayah = ? LIMIT 1",
+                    new String[]{String.valueOf(sura), String.valueOf(ayah)})) {
+                return cursor.moveToFirst() ? cursor.getString(0) : null;
+            }
         }
 
         /** Every report filed under this ayah, الواحدي first. */
