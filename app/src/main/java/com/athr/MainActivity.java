@@ -537,10 +537,14 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     Math.max(0f, Math.min(pressX, Math.max(0f, layout.getWidth() - 1))));
             StringBuilder first = new StringBuilder();
             for (int k = 0; k < Math.min(3, line.words.length); k++) {
+                int[] word = line.words[k];
                 if (k > 0) {
                     first.append(' ');
                 }
-                first.append(line.words[k][0]).append("..").append(line.words[k][1]);
+                first.append(word[0]).append("..").append(word[1])
+                        .append("@").append(layout.getPrimaryHorizontal(word[0]))
+                        .append("..").append(layout.getPrimaryHorizontal(
+                                Math.min(word[1] + 1, length)));
             }
             Log.d(TAG, "long-press: line " + i + " len=" + length + " words=" + line.words.length
                     + " offset=" + offset + " firstSpans=" + first
@@ -551,32 +555,29 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     + " padL=" + row.getTotalPaddingLeft()
                     + " rowX=" + childLocation[0] + " listX=" + listLocation[0]);
 
-            // A word is resolved by its own horizontal extent, not by a character offset:
-            // the Layout reports the end of the line for any press past the text, and an
-            // end offset never falls inside a word span.
+            // The character offset is the reliable signal now that the layout is built at
+            // the row's own width: it tracks the finger. A press on the space between two
+            // words takes the nearer of the two.
             int[] hit = null;
-            float nearest = Float.MAX_VALUE;
+            int nearest = Integer.MAX_VALUE;
             for (int[] word : line.words) {
-                float from = layout.getPrimaryHorizontal(word[0]);
-                float to = layout.getPrimaryHorizontal(Math.min(word[1] + 1, length));
-                float left = Math.min(from, to);
-                float right = Math.max(from, to);
-                if (pressX >= left && pressX <= right) {
+                if (offset >= word[0] && offset <= word[1]) {
                     hit = word;
+                    nearest = 0;
                     break;
                 }
-                float distance = pressX < left ? left - pressX : pressX - right;
+                int distance = offset < word[0] ? word[0] - offset : offset - word[1];
                 if (distance < nearest) {
                     nearest = distance;
                     hit = word;
                 }
             }
-            if (hit == null || nearest > row.getTextSize()) {
-                Log.d(TAG, "long-press: no word under pressX=" + pressX);
+            if (hit == null) {
+                Log.d(TAG, "long-press: no word span on this line");
                 return false;
             }
             Log.d(TAG, "long-press: word " + hit[4] + " of " + hit[2] + ":" + hit[3]
-                    + " span=" + hit[0] + ".." + hit[1]);
+                    + " span=" + hit[0] + ".." + hit[1] + " offBy=" + nearest);
             WordMeaning meaning = db.wordMeaning(hit[2], hit[3], hit[4]);
             Log.d(TAG, "long-press: gloss "
                     + (meaning == null ? "none" : "book " + meaning.bookId));
@@ -584,7 +585,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 // no gloss for this word: show nothing at all
                 return true;
             }
-            showWordMeaning(list, row, childLocation, layout, hit[0], hit[1], meaning);
+            showWordMeaning(list, row, childLocation, pressX, meaning);
             return true;
         }
         return false;
@@ -595,8 +596,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
      * there is no room above, it opens below the word instead.
      */
     private void showWordMeaning(RecyclerView list, TextView row, int[] rowOnScreen,
-                                 Layout layout, int startOffset, int endOffset,
-                                 WordMeaning meaning) {
+                                 float pressX, WordMeaning meaning) {
         View box = LayoutInflater.from(this).inflate(R.layout.popup_word_meaning, null);
         ((TextView) box.findViewById(R.id.meaning_text)).setText(meaning.meaning);
         ((TextView) box.findViewById(R.id.meaning_book)).setText(meaning.bookName);
@@ -611,11 +611,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         int width = Math.min(box.getMeasuredWidth(), maxWidth);
         int height = box.getMeasuredHeight();
 
-        int textInset = row.getTotalPaddingLeft();
-        float first = layout.getPrimaryHorizontal(startOffset);
-        float last = layout.getPrimaryHorizontal(Math.min(endOffset + 1, layout.getText().length()));
-        int wordLeft = rowOnScreen[0] + textInset + Math.round(Math.min(first, last));
-        int wordRight = rowOnScreen[0] + textInset + Math.round(Math.max(first, last));
+        // anchored on the pressed point: the press is inside the word by construction, so
+        // this needs no horizontal measurement of the word, which an RTL layout reports in
+        // its own direction
+        int wordCenter = rowOnScreen[0] + row.getTotalPaddingLeft() + Math.round(pressX);
+        int wordLeft = wordCenter;
+        int wordRight = wordCenter;
         int wordTop = rowOnScreen[1];
         int wordBottom = wordTop + row.getHeight();
 
