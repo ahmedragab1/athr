@@ -460,6 +460,35 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
      * line of that page was hit, and which ayah covers the character offset.
      */
     /**
+     * A layout of this row at the width the row is actually drawn at.
+     *
+     * The pager measures its items with an unspecified width, and a TextView measured
+     * that way falls back to its VERY_WIDE constant, so the Layout it keeps can be a
+     * thousand times wider than the row (the log showed layoutW=1048576 against a row of
+     * 1030). Hit testing against that layout puts the text nowhere near the finger.
+     * Building the layout here, at the row's own content width and with the row's own
+     * paint including its letter spacing, puts every coordinate in the space the press
+     * is measured in, and RTL is set explicitly so the first word sits at the right edge.
+     */
+    private static Layout hitLayout(TextView row) {
+        CharSequence text = row.getText();
+        int width = row.getWidth() - row.getTotalPaddingLeft() - row.getTotalPaddingRight();
+        if (text == null || text.length() == 0 || width <= 0) {
+            return row.getLayout();
+        }
+        TextPaint paint = new TextPaint(row.getPaint());
+        paint.setLetterSpacing(row.getLetterSpacing());
+        return StaticLayout.Builder
+                .obtain(text, 0, text.length(), paint, width)
+                .setIncludePad(false)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setTextDirection(android.text.TextDirectionHeuristics.RTL)
+                .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                .build();
+    }
+
+    /**
      * A long press resolves to one word and asks the database for its gloss. Nothing is
      * shown when the word has none, and nothing is borrowed from a tafsir.
      */
@@ -493,7 +522,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             }
             TextView row = (TextView) child;
             PageAdapter.VH.Line line = (PageAdapter.VH.Line) child.getTag();
-            Layout layout = row.getLayout();
+            Layout layout = hitLayout(row);
             if (layout == null || line.words == null || line.words.length == 0) {
                 Log.d(TAG, "long-press: line " + i + " has no word spans (layout="
                         + (layout != null) + ", words=" + (line.words == null ? -1 : line.words.length) + ")");
@@ -505,7 +534,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             float pressX = x - (childLocation[0] - listLocation[0]) - row.getTotalPaddingLeft();
             int length = layout.getText() == null ? 0 : layout.getText().length();
             int offset = layout.getOffsetForHorizontal(0,
-                    Math.max(0f, Math.min(pressX, Math.max(0f, row.getWidth() - 1))));
+                    Math.max(0f, Math.min(pressX, Math.max(0f, layout.getWidth() - 1))));
             StringBuilder first = new StringBuilder();
             for (int k = 0; k < Math.min(3, line.words.length); k++) {
                 if (k > 0) {
@@ -516,7 +545,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             Log.d(TAG, "long-press: line " + i + " len=" + length + " words=" + line.words.length
                     + " offset=" + offset + " firstSpans=" + first
                     + " pressX=" + pressX + " rowW=" + row.getWidth()
-                    + " layoutW=" + layout.getWidth()
+                    + " hitW=" + layout.getWidth()
+                    + " viewLayoutW=" + (row.getLayout() == null ? -1 : row.getLayout().getWidth())
                     + " lineLeft=" + layout.getLineLeft(0) + " lineW=" + layout.getLineWidth(0)
                     + " padL=" + row.getTotalPaddingLeft()
                     + " rowX=" + childLocation[0] + " listX=" + listLocation[0]);
@@ -638,13 +668,14 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 return false;
             }
             TextView row = (TextView) child;
-            Layout layout = row.getLayout();
+            Layout layout = hitLayout(row);
             if (layout == null || ranges.length == 0) {
                 Log.d(TAG, "tap: line " + i + " has no layout or no ranges");
                 return false;
             }
-            float localX = x - (childLocation[0] - listLocation[0]);
-            localX = Math.max(0f, Math.min(localX, Math.max(0, row.getWidth() - 1)));
+            float localX = x - (childLocation[0] - listLocation[0])
+                    - row.getTotalPaddingLeft();
+            localX = Math.max(0f, Math.min(localX, Math.max(0, layout.getWidth() - 1)));
             int offset = layout.getOffsetForHorizontal(0, localX);
             Log.d(TAG, "tap: line " + i + " localX=" + localX + " offset=" + offset
                     + " ranges=" + ranges.length);
