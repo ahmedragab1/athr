@@ -68,6 +68,52 @@
         android:paddingBottom="12dp" />
 
     <LinearLayout
+        android:id="@+id/reader_player"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/green_soft"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="6dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/player_ref"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/green_dark"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/player_toggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:text="إيقاف"
+            android:textColor="@color/green_mid"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/player_stop"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:text="إنهاء"
+            android:textColor="@color/muted"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/reader_bottom"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

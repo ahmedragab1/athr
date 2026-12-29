@@ -17,6 +17,8 @@ import android.widget.PopupWindow;
 import android.view.Gravity;
 import android.util.DisplayMetrics;
 import android.graphics.drawable.ColorDrawable;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.text.Layout;
@@ -100,6 +102,33 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private FrameLayout container;
     private BottomNavigationView bottomNav;
     private DbHelper db;
+
+    // ---- recitation. One place to change the source and the reciter list.
+    private static final String RECITATION_BASE = "https://everyayah.com/data/";
+    private static final String[][] RECITERS = {
+            {"مشاري راشد العفاسي", "Alafasy_128kbps"},
+            {"محمود خليل الحصري", "Husary_128kbps"},
+            {"محمد صديق المنشاوي (مرتل)", "Minshawy_Murattal_128kbps"},
+            {"عبد الباسط عبد الصمد (مرتل)", "Abdul_Basit_Murattal_192kbps"},
+            {"عبد الرحمن السديس", "Abdurrahmaan_As-Sudais_192kbps"},
+            {"سعود الشريم", "Saood_ash-Shuraym_128kbps"},
+            {"ماهر المعيقلي", "MaherAlMuaiqly128kbps"},
+            {"محمد أيوب", "Muhammad_Ayyoub_128kbps"},
+            {"ياسر الدوسري", "Yasser_Ad-Dussary_128kbps"},
+    };
+    private static final String PREFS = "athr";
+    private static final String PREF_RECITER = "reciter";
+
+    private MediaPlayer reciter;
+    private int chosenReciter;
+    private int playingSura;
+    private int playingAyah;
+    private int lastAyahOfSura;
+    private boolean recitationWanted;
+    private View recitationBar;
+    private TextView recitationRef;
+    private TextView recitationToggle;
+    private PageAdapter readerAdapter;
     private Typeface quranTypeface;
 
     private final Map<Integer, Integer> tajweedColors = new HashMap<>();
@@ -213,8 +242,18 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     }
 
     private void setScreen(View view) {
+        // the reader is the only screen that plays: leaving it releases the player
+        if (view.findViewById(R.id.ayah_list) == null) {
+            releaseRecitation();
+        }
         container.removeAllViews();
         container.addView(view);
+    }
+
+    @Override
+    protected void onDestroy() {
+        releaseRecitation();
+        super.onDestroy();
     }
 
     private void checkNavItem(int id) {
@@ -398,6 +437,16 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         list.setLayoutManager(manager);
         PageAdapter adapter = new PageAdapter(db, tajweedColors, quranTypeface, this, list);
         list.setAdapter(adapter);
+        readerAdapter = adapter;
+        adapter.restorePlaying(playingSura, playingAyah);
+
+        // the player strip sits under the page, never over it
+        recitationBar = view.findViewById(R.id.reader_player);
+        recitationRef = view.findViewById(R.id.player_ref);
+        recitationToggle = view.findViewById(R.id.player_toggle);
+        recitationToggle.setOnClickListener(v -> toggleRecitation());
+        view.findViewById(R.id.player_stop).setOnClickListener(v -> stopRecitation());
+        updateRecitationBar();
         final PagerSnapHelper snap = new PagerSnapHelper();
         snap.attachToRecyclerView(list);
 
@@ -894,7 +943,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         });
         view.findViewById(R.id.action_listen).setOnClickListener(v -> {
             dialog.dismiss();
-            comingSoon("الاستماع");
+            showReciterPicker(sura, ayah);
         });
         view.findViewById(R.id.action_save).setOnClickListener(v -> {
             boolean saved = db.toggleBookmark(sura, ayah, 0);
@@ -1029,6 +1078,224 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             }
         });
         dialog.show();
+    }
+
+    // ------------------------------------------------------------ recitation
+
+    private String reciterFolder(int index) {
+        if (index < 0 || index >= RECITERS.length) {
+            return RECITERS[0][1];
+        }
+        return RECITERS[index][1];
+    }
+
+    private int savedReciter() {
+        int index = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(PREF_RECITER, 0);
+        return (index >= 0 && index < RECITERS.length) ? index : 0;
+    }
+
+    /** The reciter picker, with the last choice preselected. */
+    private void showReciterPicker(int sura, int ayah) {
+        View view = LayoutInflater.from(this).inflate(R.layout.dialog_reciters, null);
+        BottomSheetDialog dialog = new BottomSheetDialog(this);
+        dialog.setContentView(view);
+
+        float density = getResources().getDisplayMetrics().density;
+        int ink = androidx.core.content.res.ResourcesCompat.getColor(
+                getResources(), R.color.ink, null);
+        int green = androidx.core.content.res.ResourcesCompat.getColor(
+                getResources(), R.color.green_dark, null);
+        LinearLayout list = view.findViewById(R.id.reciter_list);
+        int current = savedReciter();
+        for (int i = 0; i < RECITERS.length; i++) {
+            TextView row = new TextView(this);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            row.setLayoutParams(params);
+            row.setPadding(Math.round(4 * density), Math.round(12 * density),
+                    Math.round(4 * density), Math.round(12 * density));
+            row.setText(RECITERS[i][0]);
+            row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            row.setTextColor(i == current ? green : ink);
+            if (i == current) {
+                row.setTypeface(Typeface.DEFAULT_BOLD);
+            }
+            final int index = i;
+            row.setOnClickListener(v -> {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putInt(PREF_RECITER, index).apply();
+                dialog.dismiss();
+                startRecitation(sura, ayah, index);
+            });
+            list.addView(row);
+        }
+        dialog.show();
+    }
+
+    /** Starts at this ayah and runs to the end of the surah, never into the next one. */
+    private void startRecitation(int sura, int ayah, int reciterIndex) {
+        releaseRecitation();
+        Sura info = db.sura(sura);
+        lastAyahOfSura = info == null ? ayah : info.ayahCount;
+        chosenReciter = reciterIndex;
+        playingSura = sura;
+        playingAyah = ayah;
+        recitationWanted = true;
+        playCurrentAyah();
+    }
+
+    /**
+     * One MediaPlayer for the whole session, reset per ayah. Prepared asynchronously, so
+     * a slow network never blocks the reader.
+     */
+    private void playCurrentAyah() {
+        if (playingSura == 0) {
+            return;
+        }
+        if (reciter == null) {
+            reciter = new MediaPlayer();
+            reciter.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build());
+            reciter.setOnPreparedListener(player -> {
+                if (recitationWanted) {
+                    player.start();
+                }
+                updateRecitationBar();
+            });
+            reciter.setOnCompletionListener(player -> advanceRecitation());
+            reciter.setOnErrorListener((player, what, extra) -> {
+                recitationFailed();
+                return true;
+            });
+        } else {
+            reciter.reset();
+        }
+        String url = RECITATION_BASE + reciterFolder(chosenReciter) + "/"
+                + String.format(Locale.US, "%03d%03d", playingSura, playingAyah) + ".mp3";
+        Log.d(TAG, "recitation: " + url);
+        try {
+            reciter.setDataSource(url);
+            reciter.prepareAsync();
+        } catch (Exception e) {
+            Log.e(TAG, "recitation could not start: " + url, e);
+            recitationFailed();
+            return;
+        }
+        updateRecitationBar();
+        highlightPlayingAyah();
+    }
+
+    private void advanceRecitation() {
+        if (playingAyah < lastAyahOfSura) {
+            playingAyah++;
+            playCurrentAyah();
+        } else {
+            toast("انتهت السورة");
+            stopRecitation();
+        }
+    }
+
+    private void recitationFailed() {
+        toast("تعذّر تشغيل التلاوة، تحقّق من الاتصال بالإنترنت");
+        stopRecitation();
+    }
+
+    private void toggleRecitation() {
+        if (reciter == null || playingSura == 0) {
+            return;
+        }
+        try {
+            if (reciter.isPlaying()) {
+                recitationWanted = false;
+                reciter.pause();
+            } else {
+                recitationWanted = true;
+                reciter.start();
+            }
+        } catch (IllegalStateException ignored) {
+            // the player was reset between the tap and here
+        }
+        updateRecitationBar();
+    }
+
+    private void stopRecitation() {
+        recitationWanted = false;
+        if (reciter != null) {
+            try {
+                reciter.stop();
+            } catch (IllegalStateException ignored) {
+                // already stopped
+            }
+            try {
+                reciter.reset();
+            } catch (IllegalStateException ignored) {
+                // nothing to reset
+            }
+        }
+        playingSura = 0;
+        playingAyah = 0;
+        if (recitationBar != null) {
+            recitationBar.setVisibility(View.GONE);
+        }
+        highlightPlayingAyah();
+    }
+
+    /** Called when the reader is left and when the activity goes away. */
+    private void releaseRecitation() {
+        recitationWanted = false;
+        if (reciter != null) {
+            try {
+                reciter.stop();
+            } catch (IllegalStateException ignored) {
+                // already stopped
+            }
+            reciter.release();
+            reciter = null;
+        }
+        playingSura = 0;
+        playingAyah = 0;
+        if (recitationBar != null) {
+            recitationBar.setVisibility(View.GONE);
+        }
+        if (readerAdapter != null) {
+            readerAdapter.clearPlaying();
+        }
+    }
+
+    private void updateRecitationBar() {
+        if (recitationBar == null || recitationRef == null || recitationToggle == null) {
+            return;
+        }
+        if (playingSura == 0) {
+            recitationBar.setVisibility(View.GONE);
+            return;
+        }
+        recitationBar.setVisibility(View.VISIBLE);
+        recitationRef.setText("سورة " + db.suraName(playingSura)
+                + " · الآية " + arabic(playingAyah));
+        boolean playing = false;
+        if (reciter != null) {
+            try {
+                playing = reciter.isPlaying();
+            } catch (IllegalStateException ignored) {
+                // the player is between ayahs
+            }
+        }
+        recitationToggle.setText(playing ? "إيقاف" : "تشغيل");
+    }
+
+    private void highlightPlayingAyah() {
+        if (readerAdapter == null) {
+            return;
+        }
+        if (playingSura == 0) {
+            readerAdapter.clearPlaying();
+            return;
+        }
+        Ayah playing = db.ayah(playingSura, playingAyah);
+        readerAdapter.setPlaying(playingSura, playingAyah, playing == null ? 0 : playing.page);
     }
 
     private void showTafsir(int sura, int ayah) {
@@ -1470,6 +1737,47 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         /** ayah text split into words, keyed "sura:ayah"; the count the data uses. */
         private final Map<String, String[]> ayahWordCache = new HashMap<>();
 
+        private int playingSura;
+        private int playingAyah;
+        private int playingPage;
+
+        /** Marks the ayah being recited and repaints only the pages that changed. */
+        void setPlaying(int sura, int ayah, int page) {
+            int previous = playingPage;
+            playingSura = sura;
+            playingAyah = ayah;
+            playingPage = page;
+            if (previous > 0 && previous != page) {
+                notifyItemChanged(previous - 1);
+            }
+            if (page > 0) {
+                notifyItemChanged(page - 1);
+            }
+        }
+
+        void clearPlaying() {
+            int previous = playingPage;
+            playingSura = 0;
+            playingAyah = 0;
+            playingPage = 0;
+            if (previous > 0) {
+                notifyItemChanged(previous - 1);
+            }
+        }
+
+        /** After a page turn the adapter is new; keep the marker without a repaint. */
+        void restorePlaying(int sura, int ayah) {
+            playingSura = sura;
+            playingAyah = ayah;
+            playingPage = 0;
+            if (sura != 0) {
+                Ayah playing = db.ayah(sura, ayah);
+                if (playing != null) {
+                    playingPage = playing.page;
+                }
+            }
+        }
+
         PageAdapter(DbHelper db, Map<Integer, Integer> colors, Typeface typeface,
                     PageActions actions, RecyclerView list) {
             this.db = db;
@@ -1488,7 +1796,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
         @Override
         public void onBindViewHolder(@NonNull VH holder, int position) {
-            holder.bind(db.page(position + 1), colors, typeface, actions, db, ayahWordCache);
+            holder.bind(db.page(position + 1), colors, typeface, actions, db, ayahWordCache,
+                    playingSura, playingAyah);
         }
 
         @Override
@@ -1518,7 +1827,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             }
 
             void bind(PageData data, Map<Integer, Integer> colors, Typeface typeface,
-                      PageActions actions, DbHelper db, Map<String, String[]> wordCache) {
+                      PageActions actions, DbHelper db, Map<String, String[]> wordCache,
+                      int playingSura, int playingAyah) {
                 if (data == null) {
                     return;
                 }
@@ -1566,7 +1876,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     if ("t".equals(kind)) {
                         Line line = buildLine(slot.optString(1), slot.optString(2),
                                 slot.optJSONArray(3), slot.optJSONArray(4), colors, medallion, sizePx,
-                                db, wordCache);
+                                db, wordCache, playingSura, playingAyah,
+                                androidx.core.content.res.ResourcesCompat.getColor(
+                                        context.getResources(), R.color.gold_soft, null));
                         row.setTypeface(typeface);
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                         row.setText(line.text);
@@ -1952,7 +2264,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
              */
             static Line buildLine(String text, String packed, JSONArray segments, JSONArray badges,
                                   Map<Integer, Integer> colors, int badgeColor, float sizePx,
-                                  DbHelper db, Map<String, String[]> wordCache) {
+                                  DbHelper db, Map<String, String[]> wordCache,
+                                  int playingSura, int playingAyah, int playingColor) {
                 Line out = new Line();
                 int badgeCount = badges == null ? 0 : badges.length();
                 int[] ends = new int[badgeCount];
@@ -2031,7 +2344,15 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     if (to < from) {
                         continue;
                     }
-                    ranges[filled++] = new int[]{from, to, segment.optInt(2), segment.optInt(3)};
+                    int rangeSura = segment.optInt(2);
+                    int rangeAyah = segment.optInt(3);
+                    ranges[filled++] = new int[]{from, to, rangeSura, rangeAyah};
+                    if (playingSura != 0 && rangeSura == playingSura && rangeAyah == playingAyah) {
+                        // the ayah being recited, marked behind its own words
+                        spannable.setSpan(new android.text.style.BackgroundColorSpan(playingColor),
+                                from, Math.min(to + 1, spannable.length()),
+                                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
                 }
                 out.ranges = new int[filled][];
                 System.arraycopy(ranges, 0, out.ranges, 0, filled);
