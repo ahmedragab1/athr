@@ -130,6 +130,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private TextView recitationReciter;
     private ImageView recitationToggle;
     private View recitationFooter;
+    private PopupWindow playerPill;
     private PageAdapter readerAdapter;
     private Typeface quranTypeface;
 
@@ -160,7 +161,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
         container = findViewById(R.id.screen_container);
         bottomNav = findViewById(R.id.bottom_nav);
-        bindPlayer();
         quranTypeface = ResourcesCompat.getFont(this, R.font.uthmanic_hafs);
         setScreen(inflate(R.layout.view_loading));
 
@@ -1157,13 +1157,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         // not be the reason the pill never appeared
         updateRecitationBar();
         playCurrentAyah();
-        // The pill was hidden when this reader was inflated, so it has never been measured
-        // and placed. Show it now and again after the view has had its layout pass: the
-        // state is already set, so this is a refresh, not a second copy of the logic.
-        final View bar = recitationBar;
-        if (bar != null) {
-            bar.post(this::updateRecitationBar);
-        }
     }
 
     /**
@@ -1260,9 +1253,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
         playingSura = 0;
         playingAyah = 0;
-        if (recitationBar != null) {
-            recitationBar.setVisibility(View.INVISIBLE);
-        }
+        dismissPlayerPill();
         highlightPlayingAyah();
     }
 
@@ -1280,98 +1271,106 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
         playingSura = 0;
         playingAyah = 0;
-        if (recitationBar != null) {
-            recitationBar.setVisibility(View.INVISIBLE);
-        }
+        dismissPlayerPill();
         if (readerAdapter != null) {
             readerAdapter.clearPlaying();
         }
     }
 
     /**
-     * Takes the player views from one reader screen and wires its two buttons. Called when
-     * the reader is inflated, and again by updateRecitationBar() when the screen that is
-     * attached is not the one the fields came from: a stale pill is a pill that cannot be
-     * shown, which is what made the first start in a reader do nothing.
+     * The pill is a PopupWindow, not a view in the layout.
+     *
+     * As a view it reported itself shown, alpha 1, attached, inside the window and globally
+     * visible at 2030..2201 of a 2306-tall decor, and it was never painted, in two different
+     * layouts. The word gloss in this same app is a PopupWindow over this same reader and
+     * has never failed to draw, so the pill uses that mechanism too: its own window, above
+     * the reader, positioned from the display frame.
      */
-    private void bindPlayer() {
-        recitationBar = findViewById(R.id.reader_player);
-        recitationRef = findViewById(R.id.player_ref);
-        recitationReciter = findViewById(R.id.player_reciter);
-        recitationToggle = findViewById(R.id.player_toggle);
-        if (recitationToggle != null) {
-            recitationToggle.setOnClickListener(v -> toggleRecitation());
+    private boolean ensurePlayerPill() {
+        if (playerPill != null) {
+            return true;
         }
-        View stop = findViewById(R.id.player_stop);
+        View content = LayoutInflater.from(this).inflate(R.layout.view_player_pill, null);
+        recitationBar = content;
+        recitationRef = content.findViewById(R.id.player_ref);
+        recitationReciter = content.findViewById(R.id.player_reciter);
+        recitationToggle = content.findViewById(R.id.player_toggle);
+        if (recitationRef == null || recitationToggle == null) {
+            Log.d(TAG, "pill popup: its layout is missing views, ref=" + (recitationRef != null)
+                    + " toggle=" + (recitationToggle != null));
+            return false;
+        }
+        recitationToggle.setOnClickListener(v -> toggleRecitation());
+        View stop = content.findViewById(R.id.player_stop);
         if (stop != null) {
             stop.setOnClickListener(v -> stopRecitation());
         }
-        Log.d(TAG, "player bound from the activity: bar=" + (recitationBar != null)
-                + " ref=" + (recitationRef != null) + " reciter=" + (recitationReciter != null)
-                + " toggle=" + (recitationToggle != null)
-                + " barId=" + System.identityHashCode(recitationBar));
+        playerPill = new PopupWindow(content,
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        playerPill.setFocusable(false);
+        playerPill.setOutsideTouchable(true);
+        playerPill.setTouchable(true);
+        playerPill.setBackgroundDrawable(null);
+        playerPill.setElevation(8 * getResources().getDisplayMetrics().density);
+        Log.d(TAG, "pill popup created content=" + System.identityHashCode(content));
+        return true;
+    }
+
+    private void showPlayerPill(int offset) {
+        View anchor = findViewById(R.id.root);
+        if (anchor == null || anchor.getWindowToken() == null) {
+            Log.d(TAG, "pill popup: no window token yet, will retry on attach");
+            if (anchor != null) {
+                anchor.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                    @Override
+                    public void onViewAttachedToWindow(View v) {
+                        v.removeOnAttachStateChangeListener(this);
+                        updateRecitationBar();
+                    }
+
+                    @Override
+                    public void onViewDetachedFromWindow(View v) {
+                        // nothing to do
+                    }
+                });
+            }
+            return;
+        }
+        if (playerPill.isShowing()) {
+            playerPill.update(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            return;
+        }
+        try {
+            playerPill.showAtLocation(anchor, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, 0, offset);
+        } catch (RuntimeException failed) {
+            Log.d(TAG, "pill popup could not show: " + failed);
+            return;
+        }
+        Log.d(TAG, "pill popup shown: offset=" + offset + " showing=" + playerPill.isShowing());
+        recitationBar.post(() -> Log.d(TAG, "pill popup laid out: w=" + recitationBar.getWidth()
+                + " h=" + recitationBar.getHeight() + " showing=" + playerPill.isShowing()));
+    }
+
+    private void dismissPlayerPill() {
+        if (playerPill != null && playerPill.isShowing()) {
+            playerPill.dismiss();
+            Log.d(TAG, "pill popup dismissed");
+        }
     }
 
     private void updateRecitationBar() {
-        if (recitationBar == null || recitationRef == null || recitationToggle == null) {
-            Log.d(TAG, "pill: views missing bar=" + (recitationBar == null)
-                    + " ref=" + (recitationRef == null) + " toggle=" + (recitationToggle == null)
-                    + ", nothing to show");
-            return;
-        }
         if (playingSura == 0) {
             Log.d(TAG, "pill hidden: no ayah playing");
-            recitationBar.setVisibility(View.INVISIBLE);
+            dismissPlayerPill();
             return;
         }
-        // A child that was hidden when its parent was inflated has never been measured,
-        // and setting it VISIBLE alone left it at zero size until the reader was inflated
-        // again on the next page change. INVISIBLE keeps it measured and placed, so this
-        // flip only needs a draw; the explicit requestLayout covers the first time, when
-        // the bar was still GONE in the layout.
-        boolean wasHidden = recitationBar.getVisibility() != View.VISIBLE;
-        recitationBar.setVisibility(View.VISIBLE);
-        if (wasHidden) {
-            View barParent = (View) recitationBar.getParent();
-            if (barParent != null) {
-                barParent.requestLayout();
-            }
-        }
-        // A pill whose reader is not in the window yet cannot be drawn: refresh again the
-        // moment it is attached, so the first start in a fresh reader cannot be lost.
-        if (recitationBar.getWindowToken() == null) {
-            Log.d(TAG, "pill: reader not attached yet, will refresh on attach");
-            recitationBar.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-                @Override
-                public void onViewAttachedToWindow(View v) {
-                    v.removeOnAttachStateChangeListener(this);
-                    updateRecitationBar();
-                }
-
-                @Override
-                public void onViewDetachedFromWindow(View v) {
-                    // nothing to do
-                }
-            });
+        if (!ensurePlayerPill()) {
+            return;
         }
         recitationRef.setText(db.suraName(playingSura) + " " + arabic(playingAyah));
         if (recitationReciter != null) {
             recitationReciter.setText(reciterName(chosenReciter));
-        }
-        // The footer he sees (السابقة / number / التالية) is drawn inside the page item, not
-        // in reader_bottom, so its height cannot be read from the reader root. The pill
-        // clears it with a fixed offset: 10dp item padding + 1dp rule + 4dp footer padding
-        // + a 12sp line for the page number is about 30dp, and 38dp leaves a small gap at
-        // his density. reader_bottom is still added when it is ever shown again.
-        float density = getResources().getDisplayMetrics().density;
-        int offset = Math.round(38 * density);
-        if (recitationFooter != null && recitationFooter.getVisibility() == View.VISIBLE) {
-            offset += recitationFooter.getHeight();
-        }
-        ViewGroup.LayoutParams barParams = recitationBar.getLayoutParams();
-        if (barParams instanceof ViewGroup.MarginLayoutParams) {
-            ((ViewGroup.MarginLayoutParams) barParams).bottomMargin = offset;
-            recitationBar.setLayoutParams(barParams);
         }
         boolean playing = false;
         if (reciter != null) {
@@ -1382,75 +1381,17 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             }
         }
         recitationToggle.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
+        // The footer he sees (السابقة / number / التالية) is drawn inside the page item, so
+        // the pill clears it with a fixed offset: 10dp item padding + 1dp rule + 4dp footer
+        // padding + a 12sp line is about 30dp, and 38dp leaves a small gap.
+        float density = getResources().getDisplayMetrics().density;
+        int offset = Math.round(38 * density);
+        if (recitationFooter != null && recitationFooter.getVisibility() == View.VISIBLE) {
+            offset += recitationFooter.getHeight();
+        }
+        showPlayerPill(offset);
         Log.d(TAG, "pill shown: sura=" + playingSura + " ayah=" + playingAyah + " margin=" + offset
-                + " footerVisible=" + (recitationFooter != null && recitationFooter.getVisibility() == View.VISIBLE)
-                + " footerHeight=" + (recitationFooter == null ? -1 : recitationFooter.getHeight()));
-        // the geometry after layout is what actually decides whether he can see it: a pill
-        // measured to zero height, or laid out past the bottom of the root, is invisible
-        // The pill must paint last. Nothing in the reader carries a higher Z, but the page
-        // column is a sibling of the same root, so moving the pill to the end of the child
-        // list makes the order explicit instead of relying on Z.
-        recitationBar.bringToFront();
-        // TEMPORARY DEBUG: remove once the pill is seen.
-        recitationBar.post(() -> {
-            StringBuilder chain = new StringBuilder();
-            android.view.ViewParent up = recitationBar.getParent();
-            View at = recitationBar;
-            while (at != null) {
-                chain.append(at.getClass().getSimpleName())
-                        .append("[vis=").append(at.getVisibility())
-                        .append(" alpha=").append(at.getAlpha())
-                        .append(" z=").append(at.getTranslationZ())
-                        .append(" ").append(at.getWidth()).append('x').append(at.getHeight())
-                        .append(" at=").append(at.getLeft()).append(',').append(at.getTop())
-                        .append(" shown=").append(at.isShown())
-                        .append(" clip=").append(at instanceof ViewGroup && ((ViewGroup) at).getClipChildren())
-                        .append("] ");
-                up = at.getParent();
-                at = up instanceof View ? (View) up : null;
-            }
-            android.graphics.Rect visibleRect = new android.graphics.Rect();
-            boolean visible = recitationBar.getGlobalVisibleRect(visibleRect);
-            int[] onScreen = new int[2];
-            recitationBar.getLocationOnScreen(onScreen);
-            View decor = getWindow().getDecorView();
-            View attachedScreen = container != null && container.getChildCount() > 0
-                    ? container.getChildAt(0) : null;
-            RecyclerView drawn = attachedScreen == null ? null
-                    : (RecyclerView) attachedScreen.findViewById(R.id.ayah_list);
-            Log.d(TAG, "pill identity: bar=" + System.identityHashCode(recitationBar)
-                    + " parent=" + System.identityHashCode(recitationBar.getParent())
-                    + " attachedScreen=" + System.identityHashCode(attachedScreen)
-                    + " drawnAdapter=" + System.identityHashCode(drawn == null ? null : drawn.getAdapter())
-                    + " fieldAdapter=" + System.identityHashCode(readerAdapter)
-                    + " sameAdapter=" + (drawn != null && drawn.getAdapter() == readerAdapter)
-                    + " sameParent=" + (attachedScreen != null && recitationBar.getParent() == attachedScreen));
-            Log.d(TAG, "pill debug: shown=" + recitationBar.isShown()
-                    + " alpha=" + recitationBar.getAlpha()
-                    + " z=" + recitationBar.getTranslationZ() + " elev=" + recitationBar.getElevation()
-                    + " globalVisible=" + visible + " visibleRect=" + visibleRect
-                    + " onScreen=" + onScreen[0] + "," + onScreen[1]
-                    + " decor=" + decor.getWidth() + "x" + decor.getHeight()
-                    + " decorAt=" + decor.getTop()
-                    + " parentId=" + System.identityHashCode(recitationBar.getParent())
-                    + " childIndex=" + (recitationBar.getParent() instanceof ViewGroup
-                            ? ((ViewGroup) recitationBar.getParent()).indexOfChild(recitationBar) : -1)
-                    + " | " + chain);
-            // a second look a moment later, in case something hides or moves it after the
-            // first log
-            recitationBar.postDelayed(() -> Log.d(TAG, "pill debug later: vis="
-                    + recitationBar.getVisibility() + " shown=" + recitationBar.isShown()
-                    + " w=" + recitationBar.getWidth() + " h=" + recitationBar.getHeight()
-                    + " top=" + recitationBar.getTop() + " attached=" + (recitationBar.getWindowToken() != null)
-                    + " playing=" + playingSura + ":" + playingAyah), 1000);
-            View parent = (View) recitationBar.getParent();
-            Log.d(TAG, "pill laid out: vis=" + recitationBar.getVisibility()
-                    + " w=" + recitationBar.getWidth() + " h=" + recitationBar.getHeight()
-                    + " top=" + recitationBar.getTop() + " bottom=" + recitationBar.getBottom()
-                    + " attached=" + (recitationBar.getWindowToken() != null)
-                    + " barId=" + System.identityHashCode(recitationBar)
-                    + " parent=" + (parent == null ? "none" : parent.getClass().getSimpleName() + "@h" + parent.getHeight()));
-        });
+                + " reciter=" + chosenReciter);
     }
 
     private void highlightPlayingAyah() {
