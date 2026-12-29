@@ -162,7 +162,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private PopupWindow playerPill;
     private PageAdapter readerAdapter;
     /** How long the launch screen stays, at least. */
-    private static final long SPLASH_MS = 900;
+    private static final long SPLASH_MS = 1600;
     private long splashShownAt;
     private boolean splashShowing;
     private Typeface quranTypeface;
@@ -2100,6 +2100,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 int ribbon = androidx.core.content.res.ResourcesCompat.getColor(
                         context.getResources(), R.color.bookmark_ribbon, null);
                 final Map<Integer, Set<Integer>> bookmarkedBySura = new HashMap<>();
+                int ribbonLines = 0;
+                int ribbonCount = 0;
                 lines.removeAllViews();
                 for (int i = 0; i < slots.length(); i++) {
                     JSONArray slot = slots.optJSONArray(i);
@@ -2124,6 +2126,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         row.setText(line.text);
                         row.setTag(line);
                         row.setRibbons(line.bookmarks, ribbon);
+                        if (line.bookmarks.length > 0) {
+                            ribbonLines++;
+                            ribbonCount += line.bookmarks.length;
+                        }
                     } else if ("h".equals(kind)) {
                         // The surah banner: a green band across the page with the name on a
                         // lighter cartouche in the middle. The name comes from the page data
@@ -2164,6 +2170,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     lines.addView(row);
                 }
 
+                Log.d(TAG, "page " + data.page + " ribbons: markedSuras=" + bookmarkedBySura.size()
+                        + " markedAyahs=" + countMarked(bookmarkedBySura)
+                        + " ribbonLines=" + ribbonLines + " ribbons=" + ribbonCount
+                        + " rowClass=" + (lines.getChildCount() > 0
+                                ? lines.getChildAt(0).getClass().getSimpleName() : "none"));
                 // The exact size and the exact stretch are applied in one pass just before
                 // the page is first drawn, when the frame has its real width. Both read the
                 // same number: the laid-out width of the line views, which is the frame's
@@ -2348,6 +2359,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
                 private int[] ribbonOffsets;
                 private int ribbonColor;
+                private boolean ribbonLogged;
                 private Layout ribbonLayout;
                 private int ribbonLayoutWidth = -1;
                 private float ribbonLayoutSize = -1f;
@@ -2382,6 +2394,16 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     float top = originY + layout.getLineTop(0);
                     Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
                     paint.setColor(ribbonColor);
+                    if (!ribbonLogged) {
+                        ribbonLogged = true;
+                        Log.d(TAG, "ribbon draw: n=" + ribbonOffsets.length
+                                + " firstOffset=" + ribbonOffsets[0]
+                                + " x=" + (originX + layout.getPrimaryHorizontal(ribbonOffsets[0]))
+                                + " top=" + top + " w=" + width + " h=" + height
+                                + " view=" + getWidth() + "x" + getHeight()
+                                + " layoutW=" + layout.getWidth() + " textSize=" + size
+                                + " color=" + Integer.toHexString(ribbonColor));
+                    }
                     for (int offset : ribbonOffsets) {
                         if (offset < 0 || offset > layout.getText().length()) {
                             continue;
@@ -2427,6 +2449,14 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     ribbonLayoutSize = size;
                     return ribbonLayout;
                 }
+            }
+
+            private static int countMarked(Map<Integer, Set<Integer>> bySura) {
+                int total = 0;
+                for (Set<Integer> marked : bySura.values()) {
+                    total += marked.size();
+                }
+                return total;
             }
 
             /** The text lines carry their ayah ranges; headers and the basmala do not. */
