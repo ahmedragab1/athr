@@ -934,7 +934,15 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         row.setTypeface(typeface);
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                         if (Build.VERSION.SDK_INT >= 26) {
-                            row.setJustificationMode(TextView.JUSTIFICATION_MODE_INTER_WORD);
+                            // Called by reflection: some on-device toolchains compile against an
+                            // android.jar that predates TextView.JUSTIFICATION_MODE_INTER_WORD,
+                            // which turns the direct call into a compile error.
+                            try {
+                                TextView.class.getMethod("setJustificationMode", int.class)
+                                        .invoke(row, 1);
+                            } catch (Throwable ignored) {
+                                // older runtime: the line stays right-aligned instead
+                            }
                         }
                         row.setText(lineText(slot.optString(1), slot.optString(2),
                                 slot.optJSONArray(4), colors, gold, sizePx));
