@@ -1367,11 +1367,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         scrollParams.height = Math.max(floor, Math.min(body.getMeasuredHeight(), cap));
         scroll.setLayoutParams(scrollParams);
 
-        view.findViewById(R.id.tafsir_more).setOnClickListener(v -> {
-            dialog.dismiss();
-            showTafsirLibrary();
-        });
-
         dialog.setOnShowListener(d -> {
             View sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
             if (sheet != null) {
@@ -1854,6 +1849,20 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         spinnerA.setOnItemSelectedListener(spinnerListener);
         spinnerB.setOnItemSelectedListener(spinnerListener);
 
+        // the way into the library. findById on this sheet's own view: an id that is not
+        // here returns null, so the tap is wired only when the row is really there
+        View more = view.findViewById(R.id.tafsir_more);
+        if (more != null) {
+            more.setClickable(true);
+            more.setOnClickListener(v -> {
+                Log.d(TAG, "tafsir more tapped sura=" + sura + " ayah=" + ayah);
+                dialog.dismiss();
+                showTafsirLibrary();
+            });
+        } else {
+            Log.d(TAG, "tafsir more: row missing from the sheet");
+        }
+
         dialog.setOnShowListener(d -> {
             View sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
             if (sheet != null) {
@@ -2039,6 +2048,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     }
 
     private void showTafsirLibrary() {
+        Log.d(TAG, "tafsir library open");
         exitFullScreen();
         View view = inflate(R.layout.screen_tafsir_library);
         view.findViewById(R.id.tafsir_library_back).setOnClickListener(v -> showHome());
