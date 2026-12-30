@@ -2221,6 +2221,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         meta.setLayoutParams(metaParams);
         row.addView(meta);
 
+        LinearLayout progressRow = progressRow();
+        row.addView(progressRow);
+        ProgressBar progress = (ProgressBar) progressRow.getTag();
+
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER_VERTICAL);
@@ -2230,18 +2234,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         action.setGravity(Gravity.CENTER);
         action.setPadding(dp(16), dp(8), dp(16), dp(8));
         actions.addView(action);
-
-        ProgressBar progress = new ProgressBar(this, null,
-                android.R.attr.progressBarStyleHorizontal);
-        progress.setMax(100);
-        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(
-                resColor(R.color.gold_accent)));
-        progress.setVisibility(View.GONE);
-        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        progressParams.setMargins(dp(12), 0, 0, 0);
-        progress.setLayoutParams(progressParams);
-        actions.addView(progress);
 
         TextView status = new TextView(this);
         status.setTextSize(12f);
@@ -2272,6 +2264,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         holder.status = status;
         holder.action = action;
         holder.progress = progress;
+        holder.progressRow = progressRow;
+        holder.percent = (TextView) progressRow.getChildAt(1);
         holder.delete = delete;
         hadithRows.put(book.id, holder);
         action.setOnClickListener(v -> onHadithAction(book));
@@ -2293,12 +2287,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             row.action.setText("إلغاء");
             row.action.setBackgroundResource(R.drawable.bg_library_button_alt);
             row.action.setTextColor(resColor(R.color.green_dark));
-            row.progress.setVisibility(View.VISIBLE);
+            row.progressRow.setVisibility(View.VISIBLE);
             row.status.setVisibility(View.VISIBLE);
             row.status.setText(hadithDownload.progressText);
             return;
         }
-        row.progress.setVisibility(View.GONE);
+        row.progressRow.setVisibility(View.GONE);
         row.status.setVisibility(View.VISIBLE);
         if (installed) {
             row.action.setText("فتح");
@@ -2595,7 +2589,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     return;
                 }
                 row.status.setText(progressText);
-                row.progress.setProgress(total <= 0 ? 0 : (int) (100L * written / total));
+                int percent = total <= 0 ? 0 : (int) (100L * written / total);
+                row.progress.setProgress(percent);
+                row.percent.setText(arabic(percent) + "٪");
             });
         }
 
@@ -2821,8 +2817,47 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         TextView status;
         TextView action;
         ProgressBar progress;
+        /** The bar has its own row, so neither end sits under a button. */
+        LinearLayout progressRow;
+        TextView percent;
         /** The hadith books carry a delete beside the open control; tafsirs do not. */
         TextView delete;
+    }
+
+    /**
+     * A progress bar that can actually be seen: its own full-width row, a light track, a
+     * gold fill and the percentage beside it. Both the hadith books and the tafsirs use it.
+     */
+    private LinearLayout progressRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setVisibility(View.GONE);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowParams.setMargins(0, 0, 0, dp(10));
+        row.setLayoutParams(rowParams);
+
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setProgressDrawable(ResourcesCompat.getDrawable(getResources(), R.drawable.progress_athr, null));
+        bar.setMinimumHeight(dp(10));
+        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(0, dp(10), 1f);
+        bar.setLayoutParams(barParams);
+        row.addView(bar);
+
+        TextView percent = new TextView(this);
+        percent.setTextSize(12f);
+        percent.setTypeface(null, Typeface.BOLD);
+        percent.setTextColor(resColor(R.color.gold_bright));
+        LinearLayout.LayoutParams percentParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        percentParams.setMargins(dp(10), 0, 0, 0);
+        percent.setLayoutParams(percentParams);
+        row.addView(percent);
+
+        row.setTag(bar);
+        return row;
     }
 
     /**
@@ -2966,6 +3001,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         meta.setLayoutParams(metaParams);
         row.addView(meta);
 
+        LinearLayout progressRow = progressRow();
+        row.addView(progressRow);
+        ProgressBar progress = (ProgressBar) progressRow.getTag();
+
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER_VERTICAL);
@@ -2975,18 +3014,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         action.setGravity(Gravity.CENTER);
         action.setPadding(dp(16), dp(8), dp(16), dp(8));
         actions.addView(action);
-
-        ProgressBar progress = new ProgressBar(this, null,
-                android.R.attr.progressBarStyleHorizontal);
-        progress.setMax(114);
-        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(
-                resColor(R.color.gold_accent)));
-        progress.setVisibility(View.GONE);
-        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        progressParams.setMargins(dp(12), 0, 0, 0);
-        progress.setLayoutParams(progressParams);
-        actions.addView(progress);
 
         TextView status = new TextView(this);
         status.setTextSize(12f);
@@ -3003,6 +3030,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         holder.status = status;
         holder.action = action;
         holder.progress = progress;
+        holder.progressRow = progressRow;
+        holder.percent = (TextView) progressRow.getChildAt(1);
         tafsirRows.put(edition.id, holder);
         action.setOnClickListener(v -> onTafsirAction(edition));
         applyTafsirRowState(edition);
@@ -3022,12 +3051,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             row.action.setText("إلغاء");
             row.action.setBackgroundResource(R.drawable.bg_library_button_alt);
             row.action.setTextColor(resColor(R.color.green_dark));
-            row.progress.setVisibility(View.VISIBLE);
+            row.progressRow.setVisibility(View.VISIBLE);
             row.status.setVisibility(View.VISIBLE);
             row.status.setText(arabic(Math.max(1, row.progress.getProgress())) + " / ١١٤");
             return;
         }
-        row.progress.setVisibility(View.GONE);
+        row.progressRow.setVisibility(View.GONE);
         row.status.setVisibility(View.VISIBLE);
         if (db.installedTafsirIds().contains(edition.id)) {
             row.action.setText("حذف");
@@ -3205,7 +3234,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 if (row == null) {
                     return;
                 }
-                row.progress.setProgress(sura);
+                row.progress.setProgress(sura * 100 / 114);
+                row.percent.setText(arabic(sura * 100 / 114) + "٪");
                 row.status.setText(arabic(sura) + " / ١١٤ · " + sizeText(bytes));
             });
         }
@@ -4708,10 +4738,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         DbHelper(Context context) {
             super(context, "quran.db", null, 5);
             this.context = context;
-            // heal whatever a previous launch could not seed, before the UI reads anything
-            ensureSeeded();
+            // the installed tables come first: the seed step below writes a row into one
             ensureTafsirInstalled();
             ensureHadithInstalled();
+            // heal whatever a previous launch could not seed, before the UI reads anything
+            ensureSeeded();
         }
 
         @Override
@@ -4928,6 +4959,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 runStep(database, "ayahs", () -> seedAyahs(database));
                 runStep(database, "tajweed classes", () -> seedClasses(database));
                 runStep(database, "tafsir sources", () -> seedSources(database));
+                runStep(database, "hadith bundled", () -> seedBundledHadith(database));
                 runStep(database, "pages", () -> seedPages(database));
                 runStep(database, "asbab", () -> seedAsbab(database));
                 runStep(database, "word meanings", () -> seedWordMeaning(database));
@@ -4945,6 +4977,49 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         /** A seed step reports whether it had data; false means try again next launch. */
         private interface SeedStep {
             boolean run();
+        }
+
+        /**
+         * Bukhari and Muslim ship inside the APK as gzipped packs, so they are there on the
+         * first launch with no network. The step is marked done, so a book he deletes later
+         * is not silently restored on the next launch; he can download it again from the
+         * books screen like the other four.
+         */
+        private void seedBundledHadith(SQLiteDatabase database) {
+            File dir = new File(context.getFilesDir(), "hadith");
+            if (!dir.exists() && !dir.mkdirs()) {
+                Log.d(TAG, "seed hadith: no files directory");
+                return;
+            }
+            String[] ids = {"bukhari", "muslim"};
+            for (String id : ids) {
+                File target = new File(dir, id + ".jsonl.gz");
+                boolean present = target.isFile() && target.length() > 0;
+                try (InputStream in = present ? null
+                        : context.getAssets().open("hadith/" + id + ".jsonl");
+                     java.io.OutputStream out = present ? null
+                             : new java.io.FileOutputStream(target)) {
+                    if (!present) {
+                        byte[] buffer = new byte[16384];
+                        int read;
+                        while ((read = in.read(buffer)) != -1) {
+                            out.write(buffer, 0, read);
+                        }
+                    }
+                } catch (Exception e) {
+                    Log.d(TAG, "seed hadith " + id + ": " + e.getMessage());
+                    target.delete();
+                    continue;
+                }
+                ContentValues values = new ContentValues();
+                values.put("id", id);
+                values.put("name_ar", "bukhari".equals(id) ? "صحيح البخاري" : "صحيح مسلم");
+                values.put("bytes", target.length());
+                values.put("installed_at", System.currentTimeMillis());
+                database.insertWithOnConflict("hadith_installed", null, values,
+                        SQLiteDatabase.CONFLICT_REPLACE);
+                Log.d(TAG, "seed hadith " + id + " " + target.length() + " bytes");
+            }
         }
 
         private void runStep(SQLiteDatabase database, String name, SeedStep step) {
