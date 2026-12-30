@@ -26,6 +26,7 @@ import android.text.Layout;
 import android.text.TextPaint;
 import android.text.style.ReplacementSpan;
 import android.util.Log;
+import android.util.JsonReader;
 import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
@@ -71,6 +72,8 @@ import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.BufferedWriter;
@@ -199,6 +202,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     /** The same, for the hadith books. */
     private final Map<String, TafsirRow> hadithRows = new HashMap<>();
     private CollectionDownload hadithDownload;
+    /** The rows of the sharh library, by book, so a download can update its own row. */
+    private final Map<String, TafsirRow> sharhRows = new HashMap<>();
+    private SharhDownload sharhDownload;
     /** The hadith of the day, and the day it was picked for, so it is read once a day. */
     private JSONArray hadithOfDay;
     private HadithBook hadithOfDayBook;
@@ -2329,6 +2335,17 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         noteParams.setMargins(0, dp(6), 0, dp(10));
         note.setLayoutParams(noteParams);
         content.addView(note);
+        TextView sharhLibrary = new TextView(this);
+        sharhLibrary.setText("شروح الأحاديث ›");
+        sharhLibrary.setTextSize(15f);
+        sharhLibrary.setTypeface(null, Typeface.BOLD);
+        sharhLibrary.setTextColor(resColor(R.color.gold_bright));
+        LinearLayout.LayoutParams sharhLibraryParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sharhLibraryParams.setMargins(0, dp(6), 0, dp(10));
+        sharhLibrary.setLayoutParams(sharhLibraryParams);
+        sharhLibrary.setOnClickListener(v -> showSharhLibrary());
+        content.addView(sharhLibrary);
         setScreen(view);
         checkNavItem(R.id.nav_hadiths);
     }
@@ -2662,8 +2679,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
         String hints = row.optString(7);
         if (!hints.isEmpty()) {
-            body.addView(hadithHeading("الفوائد"));
-            for (String hint : hints.split("\n")) {
+            body.addView(hadithHeading("الفوائد"));            for (String hint : hints.split("\n")) {
                 if (hint.trim().isEmpty()) {
                     continue;
                 }
@@ -2678,6 +2694,20 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 benefit.setLayoutParams(benefitParams);
                 body.addView(benefit);
             }
+        }
+
+        // The book's own commentary, when that commentary is installed and has an entry for
+        // this number. It sits under the matn, and the heading names which sharh it is.
+        String sharhBody = sharhText(book.id, number);
+        if (!sharhBody.isEmpty()) {
+            SharhEdition edition = sharhEdition(book.id);
+            body.addView(hadithHeading(edition == null ? "الشرح" : "الشرح — " + edition.titleAr));
+            TextView sharhView = new TextView(this);
+            sharhView.setText(sharhBody);
+            sharhView.setTextSize(15f);
+            sharhView.setTextColor(resColor(R.color.cream));
+            sharhView.setLineSpacing(dp(6), 1f);
+            body.addView(sharhView);
         }
 
         TextView meta = new TextView(this);
@@ -3248,6 +3278,541 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 Math.min(to, text.length())) + (to < text.length() ? "…" : "");
     }
 
+    // ------------------------------------------------------------------ sharh
+
+    /** How many commentary entries go into one gzip member of the pack. */
+    static final int SHARH_BLOCK = 100;
+
+    /**
+     * The commentaries are published by msh3ban74/mishkat-data, pinned to one commit so a
+     * later change upstream cannot silently change what a download means. jsDelivr serves the
+     * same commit; raw.githubusercontent is the fallback.
+     */
+    static final String SHARH_COMMIT = "f59558c1cff63e84a08d2b9a860931b71c6d81b5";
+
+    static final String SHARH_BASE =
+            "https://cdn.jsdelivr.net/gh/msh3ban74/mishkat-data@" + SHARH_COMMIT + "/";
+
+    static final String SHARH_FALLBACK_BASE =
+            "https://raw.githubusercontent.com/msh3ban74/mishkat-data/" + SHARH_COMMIT + "/";
+
+    /** One commentary that can be downloaded, keyed to the book it explains. */
+    static class SharhEdition {
+        final String id;
+        final String titleAr;
+        final String authorAr;
+        final long bytes;
+        final String file;
+
+        SharhEdition(String id, String titleAr, String authorAr, long bytes, String file) {
+            this.id = id;
+            this.titleAr = titleAr;
+            this.authorAr = authorAr;
+            this.bytes = bytes;
+            this.file = file;
+        }
+    }
+
+    /**
+     * The commentaries that were checked against this app's own packs before being listed:
+     * the same hadith number has to carry the same matn in the commentary's book and in ours,
+     * and the entry under that number has to quote the matn it is filed under.
+     *
+     * Muslim and an-Nasa'i have no entry on purpose. The sources that carry Sharh an-Nawawi
+     * number Muslim in merged units (3,020 of them) rather than in the 7,563 hadiths this app
+     * holds, so there is no numbering to join on. The Sindi hashia on an-Nasa'i does share our
+     * numbering, but its entries sit on the chapter and the neighbouring hadiths rather than
+     * on the hadith under that number, so it fails the second check. A commentary under the
+     * wrong hadith is worse than none.
+     */
+    static final SharhEdition[] SHARH_CATALOG = {
+            new SharhEdition("bukhari", "فتح الباري شرح صحيح البخاري",
+                    "الحافظ ابن حجر العسقلاني (ت ٨٥٢هـ)", 11615176L, "sharh_bukhari.json.gz"),
+            new SharhEdition("abudawud", "عون المعبود شرح سنن أبي داود",
+                    "شمس الحق العظيم آبادي (ت ١٣٢٩هـ)", 3057486L, "sharh_abudawud.json.gz"),
+            new SharhEdition("tirmidhi", "تحفة الأحوذي شرح جامع الترمذي",
+                    "المباركفوري (ت ١٣٥٣هـ)", 2593524L, "sharh_tirmidhi.json.gz"),
+            new SharhEdition("ibnmajah", "حاشية السندي على سنن ابن ماجه",
+                    "نور الدين السندي (ت ١١٣٨هـ)", 335542L, "sharh_ibnmajah.json.gz"),
+    };
+
+    private File sharhDir() {
+        return new File(getFilesDir(), "sharh");
+    }
+
+    private File sharhPack(String id) {
+        return new File(sharhDir(), id + ".jsonl.gz");
+    }
+
+    private File sharhIndexFile(String id) {
+        return new File(sharhDir(), id + ".idx");
+    }
+
+    private SharhEdition sharhEdition(String id) {
+        for (SharhEdition edition : SHARH_CATALOG) {
+            if (edition.id.equals(id)) {
+                return edition;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The commentary entry for one hadith, or "" when that book's commentary is not installed
+     * or has nothing under that number.
+     */
+    private String sharhText(String bookId, int number) {
+        File pack = sharhPack(bookId);
+        File index = sharhIndexFile(bookId);
+        if (!pack.isFile() || !index.isFile()) {
+            return "";
+        }
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(
+                new FileInputStream(index)))) {
+            int blocks = in.readInt();
+            long[] offsets = new long[blocks];
+            for (int i = 0; i < blocks; i++) {
+                offsets[i] = in.readLong();
+            }
+            int count = in.readInt();
+            int block = -1;
+            for (int i = 0; i < count; i++) {
+                int value = in.readInt();
+                int at = in.readInt();
+                if (value == number) {
+                    block = at;
+                    break;
+                }
+            }
+            if (block < 0 || block >= blocks) {
+                return "";
+            }
+            try (FileInputStream file = new FileInputStream(pack)) {
+                file.getChannel().position(offsets[block]);
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                        new GZIPInputStream(file), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        JSONArray row = new JSONArray(line);
+                        if (row.optInt(0) == number) {
+                            return row.optString(1);
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "sharh read " + bookId + " " + number + ": " + e.getMessage());
+        }
+        return "";
+    }
+
+    private void showSharhLibrary() {
+        exitFullScreen();
+        Log.d(TAG, "sharh library open");
+        View view = inflate(R.layout.screen_sharh_library);
+        view.findViewById(R.id.sharh_library_back).setOnClickListener(v -> showHadithBooks());
+        LinearLayout content = view.findViewById(R.id.sharh_library_content);
+        sharhRows.clear();
+        for (SharhEdition edition : SHARH_CATALOG) {
+            content.addView(sharhRowView(edition));
+        }
+        TextView note = new TextView(this);
+        note.setText("الشرح يظهر في شاشة الحديث تحت المتن، ولا يظهر إلا إذا كان الكتاب نفسه "
+                + "محمّلاً. النصوص من mishkat-data (msh3ban74)، مأخوذة من المكتبة الشاملة "
+                + "ومؤلّفوها متقدمون، ومحاذاة كل شرح على ترقيم كتابه هي محاذاة الناشر.");
+        note.setTextSize(11f);
+        note.setTextColor(resColor(R.color.sage_dim));
+        note.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        noteParams.setMargins(0, dp(6), 0, dp(10));
+        note.setLayoutParams(noteParams);
+        content.addView(note);
+        setScreen(view);
+        checkNavItem(R.id.nav_hadiths);
+    }
+
+    private View sharhRowView(SharhEdition edition) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setBackgroundColor(resColor(R.color.card));
+        int pad = dp(14);
+        row.setPadding(pad, pad, pad, pad);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowParams.setMargins(0, 0, 0, dp(10));
+        row.setLayoutParams(rowParams);
+
+        TextView name = new TextView(this);
+        name.setText(edition.titleAr);
+        name.setTextSize(15f);
+        name.setTypeface(null, Typeface.BOLD);
+        name.setTextColor(resColor(R.color.cream));
+        row.addView(name);
+
+        TextView meta = new TextView(this);
+        meta.setText(edition.authorAr + " · " + sizeText(edition.bytes));
+        meta.setTextSize(12f);
+        meta.setTextColor(resColor(R.color.sage));
+        LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        metaParams.setMargins(0, dp(4), 0, dp(10));
+        meta.setLayoutParams(metaParams);
+        row.addView(meta);
+
+        LinearLayout progressRow = progressRow();
+        row.addView(progressRow);
+        ProgressBar progress = (ProgressBar) progressRow.getTag();
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView action = new TextView(this);
+        action.setTextSize(13f);
+        action.setGravity(Gravity.CENTER);
+        action.setPadding(dp(16), dp(8), dp(16), dp(8));
+        actions.addView(action);
+
+        TextView status = new TextView(this);
+        status.setTextSize(12f);
+        status.setTextColor(resColor(R.color.sage));
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        statusParams.setMargins(dp(12), 0, 0, 0);
+        status.setLayoutParams(statusParams);
+        actions.addView(status);
+
+        TextView delete = new TextView(this);
+        delete.setText("حذف");
+        delete.setTextSize(13f);
+        delete.setGravity(Gravity.CENTER);
+        delete.setPadding(dp(14), dp(8), dp(14), dp(8));
+        delete.setBackgroundResource(R.drawable.bg_library_button_alt);
+        delete.setTextColor(resColor(R.color.green_dark));
+        LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        deleteParams.setMargins(dp(8), 0, 0, 0);
+        delete.setLayoutParams(deleteParams);
+        delete.setOnClickListener(v -> deleteSharh(edition));
+        actions.addView(delete);
+
+        row.addView(actions);
+
+        TafsirRow holder = new TafsirRow();
+        holder.status = status;
+        holder.action = action;
+        holder.progress = progress;
+        holder.progressRow = progressRow;
+        holder.percent = (TextView) progressRow.getChildAt(1);
+        holder.delete = delete;
+        sharhRows.put(edition.id, holder);
+        action.setOnClickListener(v -> onSharhAction(edition));
+        applySharhRowState(edition);
+        return row;
+    }
+
+    private void applySharhRowState(SharhEdition edition) {
+        TafsirRow row = sharhRows.get(edition.id);
+        if (row == null) {
+            return;
+        }
+        boolean running = sharhDownload != null && edition.id.equals(sharhDownload.edition.id);
+        boolean installed = db.installedSharhIds().contains(edition.id);
+        boolean bookInstalled = db.installedHadithIds().contains(edition.id);
+        if (row.delete != null) {
+            row.delete.setVisibility(installed && !running ? View.VISIBLE : View.GONE);
+        }
+        if (running) {
+            row.action.setVisibility(View.VISIBLE);
+            row.action.setText("إلغاء");
+            row.action.setBackgroundResource(R.drawable.bg_library_button_alt);
+            row.action.setTextColor(resColor(R.color.green_dark));
+            row.progressRow.setVisibility(View.VISIBLE);
+            row.status.setVisibility(View.VISIBLE);
+            row.status.setText(sharhDownload.progressText);
+            return;
+        }
+        row.progressRow.setVisibility(View.GONE);
+        row.status.setVisibility(View.VISIBLE);
+        if (installed) {
+            row.action.setVisibility(View.GONE);
+            row.status.setText("مُحمّل · " + sizeText(sharhPack(edition.id).length())
+                    + (bookInstalled ? "" : " · حمّل الكتاب ليظهر"));
+        } else {
+            row.action.setVisibility(View.VISIBLE);
+            row.action.setText("تحميل");
+            row.action.setBackgroundResource(R.drawable.bg_library_button);
+            row.action.setTextColor(resColor(R.color.white));
+            row.status.setText(bookInstalled ? "غير مُحمّل" : "غير مُحمّل · يحتاج الكتاب");
+        }
+    }
+
+    private void onSharhAction(SharhEdition edition) {
+        if (sharhDownload != null && edition.id.equals(sharhDownload.edition.id)) {
+            sharhDownload.cancel();
+            return;
+        }
+        if (sharhDownload != null) {
+            toast("انتظر انتهاء التحميل الحالي");
+            return;
+        }
+        sharhDownload = new SharhDownload(edition);
+        sharhDownload.start();
+        applySharhRowState(edition);
+    }
+
+    private void deleteSharh(SharhEdition edition) {
+        sharhPack(edition.id).delete();
+        sharhIndexFile(edition.id).delete();
+        db.removeInstalledSharh(edition.id);
+        applySharhRowState(edition);
+        toast("حُذف " + edition.titleAr);
+    }
+
+    /**
+     * One commentary: download the source, then rewrite it as the pack the hadith screen reads.
+     * The source is a single JSON object holding every entry; it is read as a stream so twelve
+     * megabytes never have to exist as one parsed object.
+     */
+    private class SharhDownload extends Thread {
+
+        final SharhEdition edition;
+        volatile boolean cancelled;
+        volatile String progressText = "جارٍ التحميل…";
+
+        SharhDownload(SharhEdition edition) {
+            super("sharh-download");
+            this.edition = edition;
+        }
+
+        void cancel() {
+            cancelled = true;
+            toast("جارٍ الإلغاء…");
+        }
+
+        @Override
+        public void run() {
+            File dir = sharhDir();
+            if (!dir.exists() && !dir.mkdirs()) {
+                finish(false, "تعذّر إنشاء مجلد الشرح");
+                return;
+            }
+            File source = new File(dir, edition.id + ".src.gz");
+            File pack = sharhPack(edition.id);
+            File temp = new File(dir, edition.id + ".jsonl.gz.part");
+            File indexTemp = new File(dir, edition.id + ".idx.part");
+            try {
+                fetchSource(source);
+                if (cancelled) {
+                    throw new IOException("cancelled");
+                }
+                progressText = "جارٍ التحويل…";
+                runOnUiThread(() -> {
+                    TafsirRow row = sharhRows.get(edition.id);
+                    if (row != null) {
+                        row.status.setText(progressText);
+                    }
+                });
+                int entries = writePack(source, temp, indexTemp);
+                if (entries == 0) {
+                    throw new IOException("no entries");
+                }
+                if (!temp.renameTo(pack)) {
+                    throw new IOException("تعذّر حفظ الملف");
+                }
+                if (!indexTemp.renameTo(sharhIndexFile(edition.id))) {
+                    throw new IOException("تعذّر حفظ الفهرس");
+                }
+                Log.d(TAG, "sharh " + edition.id + ": " + entries + " entries, "
+                        + pack.length() + " bytes");
+                finish(true, null);
+            } catch (Exception e) {
+                temp.delete();
+                indexTemp.delete();
+                Log.d(TAG, "sharh download " + edition.id + ": " + e);
+                finish(false, cancelled ? "أُلغي التحميل" : "تعذّر التحميل");
+            } finally {
+                source.delete();
+            }
+        }
+
+        /** Streams the source to disk, so a big commentary shows real byte progress. */
+        private void fetchSource(File target) throws IOException {
+            String[] urls = {SHARH_BASE + edition.file, SHARH_FALLBACK_BASE + edition.file};
+            IOException last = null;
+            for (String url : urls) {
+                HttpURLConnection connection = null;
+                try {
+                    connection = (HttpURLConnection) new URL(url).openConnection();
+                    connection.setConnectTimeout(20000);
+                    connection.setReadTimeout(60000);
+                    connection.setRequestProperty("User-Agent", "Athr/1.0");
+                    int code = connection.getResponseCode();
+                    if (code != 200) {
+                        throw new IOException("HTTP " + code);
+                    }
+                    int total = connection.getContentLength();
+                    try (InputStream in = connection.getInputStream();
+                         java.io.OutputStream out = new FileOutputStream(target)) {
+                        byte[] buffer = new byte[32768];
+                        int read;
+                        int written = 0;
+                        while ((read = in.read(buffer)) != -1) {
+                            if (cancelled) {
+                                throw new IOException("cancelled");
+                            }
+                            out.write(buffer, 0, read);
+                            written += read;
+                            progress(written, total);
+                        }
+                    }
+                    return;
+                } catch (IOException e) {
+                    last = e;
+                    Log.d(TAG, "sharh fetch " + url + ": " + e.getMessage());
+                } finally {
+                    if (connection != null) {
+                        connection.disconnect();
+                    }
+                }
+            }
+            throw last == null ? new IOException("لا مصدر") : last;
+        }
+
+        private void progress(int written, int total) {
+            int percent = total > 0 ? (int) (100L * written / total) : 0;
+            progressText = sizeText(written) + (total > 0 ? " / " + sizeText(total) : "");
+            runOnUiThread(() -> {
+                TafsirRow row = sharhRows.get(edition.id);
+                if (row == null) {
+                    return;
+                }
+                row.status.setText(progressText);
+                row.progress.setProgress(percent);
+                row.percent.setText(arabic(percent) + "٪");
+            });
+        }
+
+        /**
+         * Writes the pack as blocks of a hundred entries, each block its own gzip member, and
+         * an index saying which block holds which number. That is what lets the hadith screen
+         * read one entry without unpacking twelve megabytes: seek to the block, read at most a
+         * hundred lines.
+         */
+        private int writePack(File source, File pack, File indexFile) throws IOException {
+            int entries = 0;
+            int block = 0;
+            List<Long> offsets = new ArrayList<>();
+            List<Integer> numbers = new ArrayList<>();
+            List<Integer> entryBlocks = new ArrayList<>();
+            List<String> lines = new ArrayList<>();
+            List<Integer> lineNumbers = new ArrayList<>();
+            try (FileOutputStream out = new FileOutputStream(pack);
+                 JsonReader reader = new JsonReader(new InputStreamReader(
+                         new GZIPInputStream(new FileInputStream(source)),
+                         StandardCharsets.UTF_8))) {
+                reader.beginObject();
+                while (reader.hasNext()) {
+                    if (!"entries".equals(reader.nextName())) {
+                        reader.skipValue();
+                        continue;
+                    }
+                    reader.beginArray();
+                    while (reader.hasNext()) {
+                        if (cancelled) {
+                            throw new IOException("cancelled");
+                        }
+                        int number = 0;
+                        String text = "";
+                        reader.beginObject();
+                        while (reader.hasNext()) {
+                            String field = reader.nextName();
+                            if ("num".equals(field)) {
+                                number = reader.nextInt();
+                            } else if ("sharh".equals(field)) {
+                                text = reader.nextString();
+                            } else {
+                                reader.skipValue();
+                            }
+                        }
+                        reader.endObject();
+                        if (number <= 0 || text == null || text.trim().isEmpty()) {
+                            continue;
+                        }
+                        JSONArray line = new JSONArray();
+                        line.put(number);
+                        line.put(text.trim());
+                        lines.add(line.toString());
+                        lineNumbers.add(number);
+                        entries++;
+                        if (lines.size() >= SHARH_BLOCK) {
+                            block = flushBlock(out, lines, lineNumbers, offsets, numbers,
+                                    entryBlocks, block);
+                        }
+                    }
+                    reader.endArray();
+                }
+                reader.endObject();
+                block = flushBlock(out, lines, lineNumbers, offsets, numbers, entryBlocks, block);
+            }
+            try (DataOutputStream index = new DataOutputStream(new BufferedOutputStream(
+                    new FileOutputStream(indexFile)))) {
+                index.writeInt(offsets.size());
+                for (long offset : offsets) {
+                    index.writeLong(offset);
+                }
+                index.writeInt(numbers.size());
+                for (int i = 0; i < numbers.size(); i++) {
+                    index.writeInt(numbers.get(i));
+                    index.writeInt(entryBlocks.get(i));
+                }
+            }
+            return entries;
+        }
+
+        private int flushBlock(FileOutputStream out, List<String> lines,
+                               List<Integer> lineNumbers, List<Long> offsets,
+                               List<Integer> numbers, List<Integer> entryBlocks, int block)
+                throws IOException {
+            if (lines.isEmpty()) {
+                return block;
+            }
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            try (GZIPOutputStream gzip = new GZIPOutputStream(buffer)) {
+                for (String line : lines) {
+                    gzip.write(line.getBytes(StandardCharsets.UTF_8));
+                    gzip.write('\n');
+                }
+            }
+            offsets.add(out.getChannel().position());
+            out.write(buffer.toByteArray());
+            for (int i = 0; i < lines.size(); i++) {
+                numbers.add(lineNumbers.get(i));
+                entryBlocks.add(block);
+            }
+            lines.clear();
+            lineNumbers.clear();
+            return block + 1;
+        }
+
+        private void finish(boolean complete, String message) {
+            runOnUiThread(() -> {
+                if (sharhDownload == this) {
+                    sharhDownload = null;
+                }
+                if (complete) {
+                    db.addInstalledSharh(edition.id, edition.titleAr, edition.authorAr,
+                            sharhPack(edition.id).length());
+                    toast("تم تحميل " + edition.titleAr);
+                } else if (message != null) {
+                    toast(message);
+                }
+                applySharhRowState(edition);
+            });
+        }
+    }
+
     // -------------------------------------------------------- tafsir library
 
     /** One tafsir the app can fetch after install: what the library lists and shows. */
@@ -3764,6 +4329,14 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 "الشرح والفوائد في «الموسوعة الحديثية» من hadeethenc.com، تُنزَّل من الموسوعة "
                         + "وتُحفظ داخل التطبيق، وحديث اليوم منها. والمحتوى مجاني للاستخدام "
                         + "مع نسبة النص إلى الموسوعة كما تشترط شروطها.");
+        addAboutSection(content, "شروح الأحاديث",
+                "أربعة شروح يمكن تنزيلها من داخل التطبيق: فتح الباري لابن حجر على البخاري، "
+                        + "وعون المعبود للعظيم آبادي على أبي داود، وتحفة الأحوذي للمباركفوري "
+                        + "على الترمذي، وحاشية السندي على ابن ماجه. النصوص من mishkat-data "
+                        + "(msh3ban74) المنقولة من المكتبة الشاملة، ومؤلّفوها متقدمون مات "
+                        + "آخرهم سنة ١٣٥٣هـ، ولا يذكر المستودع رخصة للنصوص. وليس فيها شرح "
+                        + "لصحيح مسلم ولا للنسائي: الأول يرقّم مسلماً بوحدات مدموجة لا بأرقام "
+                        + "الأحاديث، والثاني حواشيه على الأبواب لا على الحديث نفسه.");
         addAboutSection(content, "ما لم يُبنَ بعد",
                 "التنقل بالجزء والحزب والصفحة، خريطة صفحات المصحف، الصوت والتزامن مع "
                         + "التلاوة، أسباب النزول، معاني الكلمات، البحث، المواقيت، الإعدادات.");
@@ -5201,6 +5774,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             // the installed tables come first: the seed step below writes a row into one
             ensureTafsirInstalled();
             ensureHadithInstalled();
+            ensureSharhInstalled();
             // heal whatever a previous launch could not seed, before the UI reads anything
             ensureSeeded();
         }
@@ -5222,6 +5796,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     + " name_en TEXT NOT NULL, author_ar TEXT NOT NULL, sort_order INTEGER NOT NULL)");
             database.execSQL("CREATE TABLE IF NOT EXISTS hadith_installed (id TEXT PRIMARY KEY,"
                     + " name_ar TEXT NOT NULL, bytes INTEGER NOT NULL,"
+                    + " installed_at INTEGER NOT NULL)");
+            database.execSQL("CREATE TABLE IF NOT EXISTS sharh_installed (id TEXT PRIMARY KEY,"
+                    + " title_ar TEXT NOT NULL, author_ar TEXT NOT NULL, bytes INTEGER NOT NULL,"
                     + " installed_at INTEGER NOT NULL)");
             database.execSQL("CREATE TABLE IF NOT EXISTS tafsir_installed (id TEXT PRIMARY KEY,"
                     + " name_ar TEXT NOT NULL, author_ar TEXT NOT NULL, bytes INTEGER NOT NULL,"
@@ -5898,6 +6475,39 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
         void removeInstalledHadith(String id) {
             getWritableDatabase().delete("hadith_installed", "id = ?", new String[]{id});
+        }
+
+        /** The commentaries the user downloaded; one row per book whose sharh is on disk. */
+        void ensureSharhInstalled() {
+            getWritableDatabase().execSQL("CREATE TABLE IF NOT EXISTS sharh_installed ("
+                    + "id TEXT PRIMARY KEY, title_ar TEXT NOT NULL, author_ar TEXT NOT NULL,"
+                    + " bytes INTEGER NOT NULL, installed_at INTEGER NOT NULL)");
+        }
+
+        Set<String> installedSharhIds() {
+            Set<String> out = new HashSet<>();
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT id FROM sharh_installed", null)) {
+                while (cursor.moveToNext()) {
+                    out.add(cursor.getString(0));
+                }
+            }
+            return out;
+        }
+
+        void addInstalledSharh(String id, String titleAr, String authorAr, long bytes) {
+            ContentValues values = new ContentValues();
+            values.put("id", id);
+            values.put("title_ar", titleAr);
+            values.put("author_ar", authorAr);
+            values.put("bytes", bytes);
+            values.put("installed_at", System.currentTimeMillis());
+            getWritableDatabase().insertWithOnConflict("sharh_installed", null, values,
+                    SQLiteDatabase.CONFLICT_REPLACE);
+        }
+
+        void removeInstalledSharh(String id) {
+            getWritableDatabase().delete("sharh_installed", "id = ?", new String[]{id});
         }
 
         /**
