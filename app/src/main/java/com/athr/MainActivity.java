@@ -1943,22 +1943,36 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
     // ---------------------------------------------------------------- hadith
 
-    /** One of the six collections the app can download. */
+    /** One of the collections the library offers for download. */
     static class HadithBook {
         final String id;
         final String nameAr;
         final String authorAr;
         final long bytes;
+        /**
+         * Whether the collection is divided into kitabs. The six books are; the three
+         * forty-collection sets are one block of hadiths with no chapter level, so they
+         * open straight to their hadiths in order instead of to a list of chapters.
+         */
+        final boolean sections;
 
         HadithBook(String id, String nameAr, String authorAr, long bytes) {
+            this(id, nameAr, authorAr, bytes, true);
+        }
+
+        HadithBook(String id, String nameAr, String authorAr, long bytes, boolean sections) {
             this.id = id;
             this.nameAr = nameAr;
             this.authorAr = authorAr;
             this.bytes = bytes;
+            this.sections = sections;
         }
     }
 
-    /** The six books he chose, with the real size of the file the app downloads. */
+    /**
+     * The collections the library offers: the six books he chose, then the three
+     * forty-collection sets. The sizes are the real size of the file the app downloads.
+     */
     static final HadithBook[] HADITH_BOOKS = {
             new HadithBook("bukhari", "صحيح البخاري", "الإمام البخاري (ت ٢٥٦هـ)", 9409647L),
             new HadithBook("muslim", "صحيح مسلم", "الإمام مسلم (ت ٢٦١هـ)", 8329204L),
@@ -1966,6 +1980,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             new HadithBook("tirmidhi", "جامع الترمذي", "الترمذي (ت ٢٧٩هـ)", 6583667L),
             new HadithBook("nasai", "سنن النسائي", "النسائي (ت ٣٠٣هـ)", 6447219L),
             new HadithBook("ibnmajah", "سنن ابن ماجه", "ابن ماجه القزويني (ت ٢٧٣هـ)", 4971752L),
+            new HadithBook("nawawi", "الأربعون النووية", "الإمام النووي (ت ٦٧٦هـ)",
+                    47261L, false),
+            new HadithBook("qudsi", "الأربعون القدسية", "جمعها المحدّثون", 53273L, false),
+            new HadithBook("dehlawi", "الأربعون للشاه ولي الله الدهلوي",
+                    "الشاه ولي الله الدهلوي (ت ١١٧٦هـ)", 7183L, false),
     };
 
     /** The map of the six books' section titles, read from the bundled asset once. */
@@ -2175,7 +2194,16 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         view.findViewById(R.id.hadith_books_search).setOnClickListener(v -> showSearch());
         LinearLayout content = view.findViewById(R.id.hadith_books_content);
         hadithRows.clear();
+        boolean booksLabel = false;
+        boolean fortiesLabel = false;
         for (HadithBook book : HADITH_BOOKS) {
+            if (book.sections && !booksLabel) {
+                content.addView(libraryGroupLabel("الكتب الستة"));
+                booksLabel = true;
+            } else if (!book.sections && !fortiesLabel) {
+                content.addView(libraryGroupLabel("الأربعينات"));
+                fortiesLabel = true;
+            }
             content.addView(hadithBookRow(book));
         }
         TextView note = new TextView(this);
@@ -2191,6 +2219,20 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         content.addView(note);
         setScreen(view);
         checkNavItem(R.id.nav_hadiths);
+    }
+
+    /** A quiet label over a group of rows in the hadith library. */
+    private TextView libraryGroupLabel(String text) {
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextSize(13f);
+        label.setTypeface(null, Typeface.BOLD);
+        label.setTextColor(resColor(R.color.gold_accent));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(0, dp(6), 0, dp(8));
+        label.setLayoutParams(params);
+        return label;
     }
 
     private View hadithBookRow(HadithBook book) {
@@ -2328,6 +2370,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
     private void showHadithChapters(HadithBook book) {
         exitFullScreen();
+        // A collection with no kitabs goes straight to its hadiths; so does one whose
+        // chapter titles are missing, rather than showing an empty chapter list.
+        if (!book.sections) {
+            showHadithList(book, -1);
+            return;
+        }
         View view = inflate(R.layout.screen_list);
         ((TextView) view.findViewById(R.id.list_title)).setText(book.nameAr);
         view.findViewById(R.id.list_back).setOnClickListener(v -> showHadithBooks());
@@ -2353,21 +2401,33 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 rows.add(row);
             }
         }
+        if (rows.isEmpty()) {
+            Log.d(TAG, "hadith chapters empty, opening flat: " + book.id);
+            showHadithList(book, -1);
+            return;
+        }
         bindRows(view, rows);
         setScreen(view);
         checkNavItem(R.id.nav_hadiths);
     }
 
+    /** The hadiths of one kitab, or of the whole collection when section is -1. */
     private void showHadithList(HadithBook book, int section) {
         exitFullScreen();
         View view = inflate(R.layout.screen_list);
-        String title = hadithSectionTitle(book.id, section);
+        String title = section < 0 ? book.nameAr : hadithSectionTitle(book.id, section);
         ((TextView) view.findViewById(R.id.list_title))
                 .setText(title.isEmpty() ? "الكتاب " + arabic(section) : title);
-        view.findViewById(R.id.list_back).setOnClickListener(v -> showHadithChapters(book));
+        view.findViewById(R.id.list_back).setOnClickListener(v -> {
+            if (section < 0) {
+                showHadithBooks();
+            } else {
+                showHadithChapters(book);
+            }
+        });
         List<Row> rows = new ArrayList<>();
         forEachHadith(book.id, row -> {
-            if (row.optInt(1) != section) {
+            if (section >= 0 && row.optInt(1) != section) {
                 return true;
             }
             Row item = new Row();
@@ -2379,6 +2439,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             rows.add(item);
             return true;
         });
+        if (section < 0) {
+            Log.d(TAG, "hadith flat list " + book.id + ": " + rows.size() + " hadiths");
+        }
         bindRows(view, rows);
         setScreen(view);
         checkNavItem(R.id.nav_hadiths);
@@ -2387,7 +2450,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private void showHadith(HadithBook book, int number) {
         exitFullScreen();
         View view = inflate(R.layout.screen_hadith);
-        view.findViewById(R.id.hadith_back).setOnClickListener(v -> showHadithChapters(book));
+        view.findViewById(R.id.hadith_back).setOnClickListener(v -> {
+            if (book.sections) {
+                showHadithChapters(book);
+            } else {
+                showHadithList(book, -1);
+            }
+        });
         TextView title = view.findViewById(R.id.hadith_title);
         LinearLayout body = view.findViewById(R.id.hadith_body);
         final JSONArray[] found = new JSONArray[]{null};
@@ -2406,9 +2475,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
         JSONArray row = found[0];
         final int section = row.optInt(1);
-        String sectionTitle = hadithSectionTitle(book.id, section);
-        title.setText(book.nameAr + " · " + (sectionTitle.isEmpty()
-                ? "الكتاب " + arabic(section) : sectionTitle));
+        String sectionTitle = book.sections ? hadithSectionTitle(book.id, section) : "";
+        title.setText(book.sections
+                ? book.nameAr + " · " + (sectionTitle.isEmpty()
+                        ? "الكتاب " + arabic(section) : sectionTitle)
+                : book.nameAr);
 
         String grade = row.optString(4);
         String grader = row.optString(3);
@@ -2432,8 +2503,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         body.addView(matn);
 
         TextView meta = new TextView(this);
-        meta.setText("رقم الحديث: " + arabic(number) + " · الكتاب " + arabic(section)
-                + (sectionTitle.isEmpty() ? "" : " (" + sectionTitle + ")"));
+        meta.setText("رقم الحديث: " + arabic(number)
+                + (book.sections ? " · الكتاب " + arabic(section)
+                        + (sectionTitle.isEmpty() ? "" : " (" + sectionTitle + ")") : ""));
         meta.setTextSize(12f);
         meta.setTextColor(resColor(R.color.sage));
         LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(
@@ -2544,7 +2616,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         JSONObject reference = h.optJSONObject("reference");
                         int number = h.optInt("hadithnumber");
                         int section = reference == null ? 0 : reference.optInt("book");
-                        String text = h.optString("text");
+                        String text = h.optString("text").replace("<br>", "\n")
+                                .replace("<br/>", "\n").replace("<br />", "\n");
                         String grader = "";
                         String grade = "";
                         JSONArray grades = h.optJSONArray("grades");
@@ -2689,21 +2762,40 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             final List<Object[]> ayahs = db.searchAyahs(query, 30);
             final List<Object[]> hadiths = new ArrayList<>();
             int installed = 0;
+            final int limit = 60;
+            List<List<Object[]>> perBook = new ArrayList<>();
             for (HadithBook book : HADITH_BOOKS) {
                 if (!db.installedHadithIds().contains(book.id)) {
                     continue;
                 }
                 installed++;
-                if (hadiths.size() >= 60) {
-                    continue;
-                }
+                List<Object[]> found = new ArrayList<>();
                 forEachHadith(book.id, row -> {
                     if (row.optString(5).contains(query)) {
-                        hadiths.add(new Object[]{book.id, row.optInt(0), row.optInt(1),
+                        found.add(new Object[]{book.id, row.optInt(0), row.optInt(1),
                                 row.optString(2), row.optString(4)});
                     }
-                    return hadiths.size() < 60;
+                    return found.size() < limit;
                 });
+                perBook.add(found);
+            }
+            // One match from each installed collection in turn, so a small collection is
+            // not crowded out by a large one that matches the same word.
+            for (int round = 0; hadiths.size() < limit; round++) {
+                boolean took = false;
+                for (List<Object[]> found : perBook) {
+                    if (round >= found.size()) {
+                        continue;
+                    }
+                    hadiths.add(found.get(round));
+                    took = true;
+                    if (hadiths.size() >= limit) {
+                        break;
+                    }
+                }
+                if (!took) {
+                    break;
+                }
             }
             final int books = installed;
             runOnUiThread(() -> renderSearchResults(results, query, ayahs, hadiths, books));
@@ -3300,7 +3392,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         content.addView(library);
 
         addAboutSection(content, "الأحاديث",
-                "الكتب الستة: البخاري، مسلم، أبو داود، الترمذي، النسائي، ابن ماجه. "
+                "الكتب الستة: البخاري، مسلم، أبو داود، الترمذي، النسائي، ابن ماجه، "
+                        + "ومعها الأربعون النووية والقدسية والدهلوية. "
                         + "النصوص من hadith-api (fawazahmed0) بترخيص Unlicense، وتُنزَّل عند "
                         + "الطلب وتُحفظ داخل التطبيق. الدرجة منسوبة لمن صحّحها كما وردت في "
                         + "المصدر، وعناوين الكتب من hadith-json (AhmedBaset).");
@@ -4959,10 +5052,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 runStep(database, "ayahs", () -> seedAyahs(database));
                 runStep(database, "tajweed classes", () -> seedClasses(database));
                 runStep(database, "tafsir sources", () -> seedSources(database));
-                runStep(database, "hadith bundled", () -> {
-                    seedBundledHadith(database);
-                    return true;
-                });
+                runStep(database, "hadith bundled", () -> seedBundledHadith(database));
                 runStep(database, "pages", () -> seedPages(database));
                 runStep(database, "asbab", () -> seedAsbab(database));
                 runStep(database, "word meanings", () -> seedWordMeaning(database));
@@ -4986,15 +5076,18 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
          * Bukhari and Muslim ship inside the APK as gzipped packs, so they are there on the
          * first launch with no network. The step is marked done, so a book he deletes later
          * is not silently restored on the next launch; he can download it again from the
-         * books screen like the other four.
+         * books screen like the others. Returns true only when both packs are actually in
+         * filesDir afterwards, so a failed copy is retried on the next launch instead of
+         * being recorded as done.
          */
-        private void seedBundledHadith(SQLiteDatabase database) {
+        private boolean seedBundledHadith(SQLiteDatabase database) {
             File dir = new File(context.getFilesDir(), "hadith");
             if (!dir.exists() && !dir.mkdirs()) {
                 Log.d(TAG, "seed hadith: no files directory");
-                return;
+                return false;
             }
             String[] ids = {"bukhari", "muslim"};
+            boolean allPresent = true;
             for (String id : ids) {
                 File target = new File(dir, id + ".jsonl.gz");
                 boolean present = target.isFile() && target.length() > 0;
@@ -5012,6 +5105,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 } catch (Exception e) {
                     Log.d(TAG, "seed hadith " + id + ": " + e.getMessage());
                     target.delete();
+                }
+                if (!target.isFile() || target.length() <= 0) {
+                    Log.w(TAG, "seed hadith " + id + ": pack missing, will retry");
+                    allPresent = false;
                     continue;
                 }
                 ContentValues values = new ContentValues();
@@ -5023,6 +5120,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         SQLiteDatabase.CONFLICT_REPLACE);
                 Log.d(TAG, "seed hadith " + id + " " + target.length() + " bytes");
             }
+            return allPresent;
         }
 
         private void runStep(SQLiteDatabase database, String name, SeedStep step) {
