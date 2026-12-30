@@ -4051,43 +4051,59 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         content.addView(note);
     }
 
-    /** A section header inside a story: a gold bar beside the title, and a faint rule under it. */
+    /** An ornate centred header inside a story: rules and diamonds flanking the title. */
     private View storySectionHeader(String text) {
         LinearLayout block = new LinearLayout(this);
         block.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams blockParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blockParams.setMargins(0, dp(22), 0, dp(12));
+        blockParams.setMargins(0, dp(24), 0, dp(14));
         block.setLayoutParams(blockParams);
 
-        LinearLayout line = new LinearLayout(this);
-        line.setOrientation(LinearLayout.HORIZONTAL);
-        line.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        block.addView(row);
 
-        View bar = new View(this);
-        bar.setBackgroundColor(resColor(R.color.gold_accent));
-        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(dp(3), dp(18));
-        barParams.setMargins(0, 0, dp(8), 0);
-        bar.setLayoutParams(barParams);
-        line.addView(bar);
+        row.addView(sectionRule());
+        row.addView(sectionDiamond());
 
         TextView title = new TextView(this);
         title.setText(text);
-        title.setTextSize(17f);
+        title.setTextSize(18f);
         title.setTypeface(null, Typeface.BOLD);
         title.setTextColor(resColor(R.color.gold_bright));
-        line.addView(title);
-        block.addView(line);
+        title.setPadding(dp(10), 0, dp(10), 0);
+        row.addView(title);
 
+        row.addView(sectionDiamond());
+        row.addView(sectionRule());
+
+        View stub = new View(this);
+        stub.setBackgroundColor(resColor(R.color.gold_accent));
+        stub.setAlpha(0.35f);
+        LinearLayout.LayoutParams stubParams = new LinearLayout.LayoutParams(dp(56), dp(1));
+        stubParams.gravity = Gravity.CENTER_HORIZONTAL;
+        stubParams.setMargins(0, dp(9), 0, 0);
+        stub.setLayoutParams(stubParams);
+        block.addView(stub);
+        return block;
+    }
+
+    private View sectionRule() {
         View rule = new View(this);
         rule.setBackgroundColor(resColor(R.color.gold_accent));
-        rule.setAlpha(0.35f);
-        LinearLayout.LayoutParams ruleParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        ruleParams.setMargins(0, dp(8), 0, 0);
-        rule.setLayoutParams(ruleParams);
-        block.addView(rule);
-        return block;
+        rule.setAlpha(0.45f);
+        rule.setLayoutParams(new LinearLayout.LayoutParams(0, dp(1), 1f));
+        return rule;
+    }
+
+    private View sectionDiamond() {
+        View diamond = new View(this);
+        diamond.setBackgroundColor(resColor(R.color.gold_accent));
+        diamond.setLayoutParams(new LinearLayout.LayoutParams(dp(6), dp(6)));
+        diamond.setRotation(45f);
+        return diamond;
     }
 
     private View storyRow(Story story) {
