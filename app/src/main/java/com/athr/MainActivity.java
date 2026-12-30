@@ -3952,7 +3952,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         if ("نبي".equals(group)) {
             return 0;
         }
-        return "تابعي".equals(group) ? 2 : 1;
+        if ("تابعي".equals(group)) {
+            return 2;
+        }
+        return "زاهد".equals(group) ? 3 : 1;
     }
 
     private Story parseStory(JSONObject json) {
