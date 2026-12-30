@@ -2528,6 +2528,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 // Insertion points in source order: a medallion where an ayah ends, a ribbon
                 // where a bookmarked ayah starts. Each one is a thin space carrying a span,
                 // so the line's own text is untouched and nothing is replaced.
+                // The ribbon hangs on the ayah's own medallion, which is the one place an
+                // ayah occupies exactly once however many lines it runs over: the medallion
+                // is inserted where the ayah ends, and an ayah ends on one line only. A
+                // bookmark is looked up per badge, so a multi-line ayah cannot produce a
+                // ribbon per line, and the position is the ayah's end offset rather than the
+                // start of whatever line it happens to be on.
                 List<int[]> inserts = new ArrayList<>();
                 int badgeCount = badges == null ? 0 : badges.length();
                 for (int i = 0; i < badgeCount; i++) {
@@ -2539,28 +2545,25 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     if (end < 0 || end > text.length()) {
                         continue;
                     }
-                    inserts.add(new int[]{end, 1, badge.optInt(1)});
-                }
-                if (db != null && bookmarkedBySura != null) {
-                    for (int i = 0; i < count; i++) {
-                        JSONArray segment = segments.optJSONArray(i);
-                        if (segment == null || segment.length() < 4) {
-                            continue;
+                    int badgeAyah = badge.optInt(1);
+                    int badgeSura = suraOfAyah(segments, badgeAyah);
+                    boolean marked = false;
+                    if (badgeSura > 0 && db != null && bookmarkedBySura != null) {
+                        Set<Integer> marks = bookmarkedBySura.get(badgeSura);
+                        if (marks == null) {
+                            marks = db.bookmarkedAyahs(badgeSura);
+                            bookmarkedBySura.put(badgeSura, marks);
+                            Log.d(TAG, "RIB lookup sura=" + badgeSura + " marked=" + marks.size()
+                                    + (marks.isEmpty() ? " EMPTY" : " keys=" + keysOf(marks)));
                         }
-                        int sura = segment.optInt(2);
-                        int ayah = segment.optInt(3);
-                        Set<Integer> marked = bookmarkedBySura.get(sura);
-                        if (marked == null) {
-                            marked = db.bookmarkedAyahs(sura);
-                            bookmarkedBySura.put(sura, marked);
-                            Log.d(TAG, "RIB lookup sura=" + sura + " marked=" + marked.size()
-                                    + (marked.isEmpty() ? " EMPTY" : " keys=" + keysOf(marked)));
-                        }
-                        if (marked.contains(ayah)) {
-                            int start = Math.max(0, Math.min(segment.optInt(0), text.length()));
-                            inserts.add(new int[]{start, 0, sura * 1000 + ayah});
-                        }
+                        marked = marks.contains(badgeAyah);
                     }
+                    if (marked) {
+                        // inserted first, so in an RTL line it sits to the right of the
+                        // medallion, between the ayah's last letter and the medallion
+                        inserts.add(new int[]{end, 0, badgeSura * 1000 + badgeAyah});
+                    }
+                    inserts.add(new int[]{end, 1, badgeAyah});
                 }
                 java.util.Collections.sort(inserts, (a, b) -> a[0] != b[0] ? a[0] - b[0] : a[1] - b[1]);
 
@@ -2681,6 +2684,24 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 out.text = spannable;
                 out.words = buildWordSpans(text, segments, insertAt, placed, db, wordCache);
                 return out;
+            }
+
+            /** The sura of an ayah number carried by this line, or -1 if the line has none. */
+            private static int suraOfAyah(JSONArray segments, int ayah) {
+                if (segments == null) {
+                    return -1;
+                }
+                int found = -1;
+                for (int i = 0; i < segments.length(); i++) {
+                    JSONArray segment = segments.optJSONArray(i);
+                    if (segment == null || segment.length() < 4) {
+                        continue;
+                    }
+                    if (segment.optInt(3) == ayah) {
+                        found = segment.optInt(2);
+                    }
+                }
+                return found;
             }
 
             private static String keysOf(Set<Integer> values) {
