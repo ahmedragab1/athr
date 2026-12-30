@@ -4959,7 +4959,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 runStep(database, "ayahs", () -> seedAyahs(database));
                 runStep(database, "tajweed classes", () -> seedClasses(database));
                 runStep(database, "tafsir sources", () -> seedSources(database));
-                runStep(database, "hadith bundled", () -> seedBundledHadith(database));
+                runStep(database, "hadith bundled", () -> {
+                    seedBundledHadith(database);
+                    return true;
+                });
                 runStep(database, "pages", () -> seedPages(database));
                 runStep(database, "asbab", () -> seedAsbab(database));
                 runStep(database, "word meanings", () -> seedWordMeaning(database));
