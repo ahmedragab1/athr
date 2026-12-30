@@ -201,6 +201,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private CollectionDownload hadithDownload;
     /** The hadith of the day, and the day it was picked for, so it is read once a day. */
     private JSONArray hadithOfDay;
+    private HadithBook hadithOfDayBook;
     private int hadithOfDayKey = -1;
     private final Map<String, Map<Integer, String>> tafsirCache =
             new LinkedHashMap<String, Map<Integer, String>>(8, 0.75f, true) {
@@ -615,37 +616,48 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     }
 
     /**
-     * The hadith of the day: one of the encyclopedia's installed entries, the same one all
-     * day and a different one the next day. It comes from the encyclopedia and not from the
-     * six books because it carries its explanation with it. With nothing installed the card
-     * stays hidden rather than showing an empty card.
+     * The hadith of the day: one hadith out of everything he has installed, the same one
+     * all day and a different one the next day. The day picks a collection first, rotating
+     * through the installed ones, then a hadith inside it, so the pick is deterministic for
+     * a date and an installed set without reading every pack. With nothing installed the
+     * card stays hidden rather than showing an empty card.
      */
     private void bindHadithOfDay(View home) {
         final View card = home.findViewById(R.id.hadith_card);
         card.setVisibility(View.GONE);
-        if (!db.installedHadithIds().contains(ENCYCLOPEDIA_ID)) {
+        final List<HadithBook> installed = new ArrayList<>();
+        for (HadithBook book : HADITH_BOOKS) {
+            if (db.installedHadithIds().contains(book.id)) {
+                installed.add(book);
+            }
+        }
+        if (installed.isEmpty()) {
             return;
         }
         final Calendar now = Calendar.getInstance();
         final int dayKey = now.get(Calendar.YEAR) * 366 + now.get(Calendar.DAY_OF_YEAR);
-        if (hadithOfDay != null && hadithOfDayKey == dayKey) {
-            fillHadithOfDay(card, hadithOfDay);
+        if (hadithOfDay != null && hadithOfDayBook != null && hadithOfDayKey == dayKey
+                && installed.contains(hadithOfDayBook)) {
+            fillHadithOfDay(card, hadithOfDayBook, hadithOfDay);
             return;
         }
         new Thread(() -> {
+            // 53 is prime, so with fewer than 53 collections installed the day walks every
+            // one of them before it repeats.
+            final HadithBook book = installed.get((dayKey * 53) % installed.size());
             final int[] count = new int[]{0};
-            forEachHadith(ENCYCLOPEDIA_ID, row -> {
+            forEachHadith(book.id, row -> {
                 count[0]++;
                 return true;
             });
             if (count[0] == 0) {
-                Log.d(TAG, "hadith of the day: encyclopedia pack has no rows");
+                Log.d(TAG, "hadith of the day: " + book.id + " has no rows");
                 return;
             }
-            final int pick = (dayKey * 53) % count[0];
+            final int pick = (dayKey * 37 + 11) % count[0];
             final JSONArray[] found = new JSONArray[]{null};
             final int[] index = new int[]{0};
-            forEachHadith(ENCYCLOPEDIA_ID, row -> {
+            forEachHadith(book.id, row -> {
                 if (index[0]++ == pick) {
                     found[0] = row;
                     return false;
@@ -656,16 +668,18 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             if (row == null) {
                 return;
             }
-            Log.d(TAG, "hadith of the day " + row.optInt(0) + " of " + count[0]);
+            Log.d(TAG, "hadith of the day " + book.id + " " + row.optInt(0) + " of "
+                    + count[0] + ", " + installed.size() + " collections installed");
             runOnUiThread(() -> {
                 hadithOfDay = row;
+                hadithOfDayBook = book;
                 hadithOfDayKey = dayKey;
-                fillHadithOfDay(card, row);
+                fillHadithOfDay(card, book, row);
             });
         }).start();
     }
 
-    private void fillHadithOfDay(View card, JSONArray row) {
+    private void fillHadithOfDay(View card, HadithBook book, JSONArray row) {
         final int number = row.optInt(0);
         TextView text = card.findViewById(R.id.hadith_text);
         String matn = row.optString(2);
@@ -673,20 +687,14 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         String grade = row.optString(4);
         String attribution = row.optString(3);
         TextView ref = card.findViewById(R.id.hadith_ref);
-        ref.setText("الموسوعة الحديثية" + (grade.isEmpty() ? "" : " · " + grade)
+        ref.setText(book.nameAr + (grade.isEmpty() ? "" : " · " + grade)
                 + (attribution.isEmpty() ? "" : " · " + attribution));
-        card.setOnClickListener(v -> openEncyclopediaHadith(number));
-        card.findViewById(R.id.hadith_open).setOnClickListener(
-                v -> openEncyclopediaHadith(number));
+        // Only a hadith that carries an explanation offers one.
+        TextView open = card.findViewById(R.id.hadith_open);
+        open.setVisibility(row.optString(6).isEmpty() ? View.GONE : View.VISIBLE);
+        card.setOnClickListener(v -> showHadith(book, number));
+        open.setOnClickListener(v -> showHadith(book, number));
         card.setVisibility(View.VISIBLE);
-    }
-
-    private void openEncyclopediaHadith(int number) {
-        HadithBook book = hadithBook(ENCYCLOPEDIA_ID);
-        if (book == null) {
-            return;
-        }
-        showHadith(book, number);
     }
 
     private void addTile(GridLayout grid, int icon, String label, Runnable action) {
