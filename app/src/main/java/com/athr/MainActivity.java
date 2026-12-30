@@ -3840,11 +3840,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         String summary = "";
         String fullName = "";
         String group = "";
-        String readingText = "";
-        String status = "";
-        String statusNote = "";
         String sourcesNote = "";
-        int readingMinutes;
         final List<StoryChapter> chapters = new ArrayList<>();
         final List<StoryPoint> events = new ArrayList<>();
         final List<StoryPoint> lessons = new ArrayList<>();
@@ -3970,11 +3966,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         story.summary = json.optString("summary");
         story.fullName = json.optString("fullName");
         story.group = json.optString("group");
-        story.readingText = json.optString("readingText");
-        story.status = json.optString("status");
-        story.statusNote = json.optString("statusNote");
         story.sourcesNote = json.optString("sourcesNote");
-        story.readingMinutes = json.optInt("readingMinutes");
         JSONArray chapters = json.optJSONArray("chapters");
         for (int i = 0; chapters != null && i < chapters.length(); i++) {
             JSONObject item = chapters.optJSONObject(i);
@@ -4051,8 +4043,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             content.addView(storyRow(story));
         }
         TextView note = new TextView(this);
-        note.setText("القصص من «صفة الصفوة» لابن الجوزي، وكلها مسودات أولية غير معتمدة، "
-                + "ونصوص المصادر والملاحظات محفوظة كما وردت.");
+        note.setText("القصص من «صفة الصفوة» لابن الجوزي، ونصوص المصادر والملاحظات محفوظة كما وردت.");
         note.setTextSize(11f);
         note.setTextColor(resColor(R.color.sage_dim));
         note.setLineSpacing(dp(3), 1f);
@@ -4111,8 +4102,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         texts.addView(title);
 
         TextView meta = new TextView(this);
-        meta.setText(story.readingMinutes > 0
-                ? arabic(story.readingMinutes) + " دقائق قراءة" : "مسودة");
+        meta.setText(story.group.isEmpty()
+                ? arabic(story.chapters.size()) + " فصول" : story.group);
         meta.setTextSize(11f);
         meta.setTextColor(resColor(R.color.gold_accent));
         texts.addView(meta);
@@ -4253,25 +4244,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 }
                 return box;
             }));
-        }
-
-        content.addView(hadithHeading("القراءة والحالة"));
-        if (!story.readingText.isEmpty()) {
-            TextView reading = storyLine(story.readingText, 12f, R.color.sage);
-            reading.setLineSpacing(dp(3), 1f);
-            content.addView(reading);
-        }
-        TextView status = storyLine(story.status, 12f, R.color.gold_bright);
-        status.setTypeface(null, Typeface.BOLD);
-        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        statusParams.setMargins(0, dp(8), 0, dp(4));
-        status.setLayoutParams(statusParams);
-        content.addView(status);
-        if (!story.statusNote.isEmpty()) {
-            TextView note = storyLine(story.statusNote, 12f, R.color.sage_dim);
-            note.setLineSpacing(dp(3), 1f);
-            content.addView(note);
         }
 
         setScreen(view);
