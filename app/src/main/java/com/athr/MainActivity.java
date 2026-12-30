@@ -3144,7 +3144,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         });
         results.removeAllViews();
         TextView hint = new TextView(this);
-        hint.setText("البحث في القرآن كله، وفي كتب الحديث المحمّلة عندك فقط.");
+        hint.setText("البحث في القرآن كله، وفي كتب الحديث المحمّلة عندك، وفي أسماء أصحاب القصص من الصحابة والتابعين والزهاد.");
         hint.setTextSize(13f);
         hint.setTextColor(resColor(R.color.sage));
         results.addView(hint);
@@ -3203,14 +3203,43 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     break;
                 }
             }
+            final List<Story> storyHits = new ArrayList<>();
+            for (Story story : loadStories()) {
+                if (storyMatches(story, query)) {
+                    storyHits.add(story);
+                }
+            }
             final int books = installed;
-            runOnUiThread(() -> renderSearchResults(results, query, ayahs, hadiths, books));
+            runOnUiThread(() -> renderSearchResults(results, query, storyHits, ayahs, hadiths, books));
         }).start();
     }
 
-    private void renderSearchResults(LinearLayout results, String query, List<Object[]> ayahs,
+    /**
+     * A story answers to the name it is listed under, to its fuller name with the nasab and the
+     * kunya, and to its headline, so «أبو هريرة» and «عبد الرحمن بن صخر» both find the same man.
+     */
+    private static boolean storyMatches(Story story, String query) {
+        String[] fields = {story.name, story.fullName, story.title};
+        for (String field : fields) {
+            if (field != null && normalizeArabic(field).contains(query)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void renderSearchResults(LinearLayout results, String query, List<Story> storyHits,
+                                     List<Object[]> ayahs,
                                      List<Object[]> hadiths, int installedBooks) {
         results.removeAllViews();
+        addSearchHeading(results, "قصص (" + arabic(storyHits.size()) + ")");
+        if (storyHits.isEmpty()) {
+            addSearchLine(results, "لا قصة بهذا الاسم.", false, null);
+        }
+        for (Story story : storyHits) {
+            String meta = story.name + (story.group.isEmpty() ? "" : " · " + story.group);
+            addSearchLine(results, meta + "\n" + story.title, true, () -> showStory(story));
+        }
         addSearchHeading(results, "آيات (" + arabic(ayahs.size()) + ")");
         if (ayahs.isEmpty()) {
             addSearchLine(results, "لا آية مطابقة.", false, null);
