@@ -18,10 +18,12 @@
     <color name="line">#E4E0D4</color>
     <!-- the bookmark ribbon on a saved ayah, red like a ribbon in a printed mushaf -->
     <color name="bookmark_ribbon">#B3261E</color>
-    <!-- sampled from the app icon's own field: the launcher background, and the splash
-         background so the system splash and the app splash never flash different colours -->
+    <!-- sampled from the app icon's own field: the launcher background. The splash
+         background is sampled separately, from the top edge of the splash artwork inside
+         the window a centre-crop leaves visible, so the Android 12 system splash and the
+         app's own launch screen meet with no colour step. -->
     <color name="ic_launcher_background">#09231D</color>
-    <color name="splash_background">#09231D</color>
+    <color name="splash_background">#0A2C29</color>
     <!-- The dark theme, sampled from the approved home-screen design.
          The mushaf page keeps the light paper palette above: these are the chrome
          colours only, so the page, its frame, the medallions, the ribbon and the
