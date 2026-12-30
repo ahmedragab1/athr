@@ -328,8 +328,17 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         if (container.getChildAt(0).findViewById(R.id.ayah_list) == null) {
             return;
         }
-        int page = Math.max(1, Math.min(currentPage, readerAdapter.getItemCount()));
-        readerAdapter.notifyItemChanged(page - 1);
+        final int page = Math.max(1, Math.min(currentPage, readerAdapter.getItemCount()));
+        // posted: the sheet is still dismissing and a layout pass may be running, and a
+        // notify during a layout throws. One item, the page on screen, so the pager keeps
+        // its position and the rest of the page is not rebuilt.
+        container.post(() -> {
+            if (readerAdapter == null) {
+                return;
+            }
+            readerAdapter.notifyItemChanged(page - 1);
+            Log.d(TAG, "RIB refresh page=" + page);
+        });
     }
 
     private void checkNavItem(int id) {
@@ -1032,6 +1041,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             boolean marked = db.toggleBookmark(sura, ayah, 1);
             dialog.dismiss();
             toast(marked ? "أُضيفت علامة للمراجعة" : "أُزيلت علامة المراجعة");
+            // the mark draws the same ribbon as a save, so it has to repaint the page too
+            refreshReaderPage();
         });
         view.findViewById(R.id.action_copy).setOnClickListener(v -> {
             dialog.dismiss();
