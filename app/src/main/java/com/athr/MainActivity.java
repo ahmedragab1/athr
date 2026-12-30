@@ -613,13 +613,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         addTile(grid, R.drawable.ic_book, "المصحف", () -> showSuraList());
         addTile(grid, R.drawable.ic_scroll, "التفسير",
                 () -> showTafsir(last != null ? last.sura : 1, last != null ? last.ayah : 1));
-        addTile(grid, R.drawable.ic_audio, "التلاوة", () -> comingSoon("التلاوة"));
         addTile(grid, R.drawable.ic_bookmark, "العلامات", () -> showBookmarks());
-        addTile(grid, R.drawable.ic_scroll, "أسباب النزول", () -> comingSoon("أسباب النزول"));
         addTile(grid, R.drawable.ic_scroll, "الأحاديث", () -> showHadithBooks());
         addTile(grid, R.drawable.ic_scroll, "قصص", () -> showStories());
         addTile(grid, R.drawable.ic_search, "البحث", () -> showSearch());
-        addTile(grid, R.drawable.ic_clock, "المواقيت", () -> comingSoon("المواقيت"));
         addTile(grid, R.drawable.ic_settings, "الإعدادات", () -> comingSoon("الإعدادات"));
 
         setScreen(view);
@@ -4054,6 +4051,45 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         content.addView(note);
     }
 
+    /** A section header inside a story: a gold bar beside the title, and a faint rule under it. */
+    private View storySectionHeader(String text) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams blockParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blockParams.setMargins(0, dp(22), 0, dp(12));
+        block.setLayoutParams(blockParams);
+
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+
+        View bar = new View(this);
+        bar.setBackgroundColor(resColor(R.color.gold_accent));
+        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(dp(3), dp(18));
+        barParams.setMargins(0, 0, dp(8), 0);
+        bar.setLayoutParams(barParams);
+        line.addView(bar);
+
+        TextView title = new TextView(this);
+        title.setText(text);
+        title.setTextSize(17f);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setTextColor(resColor(R.color.gold_bright));
+        line.addView(title);
+        block.addView(line);
+
+        View rule = new View(this);
+        rule.setBackgroundColor(resColor(R.color.gold_accent));
+        rule.setAlpha(0.35f);
+        LinearLayout.LayoutParams ruleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        ruleParams.setMargins(0, dp(8), 0, 0);
+        rule.setLayoutParams(ruleParams);
+        block.addView(rule);
+        return block;
+    }
+
     private View storyRow(Story story) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -4065,18 +4101,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rowParams.setMargins(0, 0, 0, dp(10));
         row.setLayoutParams(rowParams);
-
-        String thumbnail = story.thumbnail();
-        if (!thumbnail.isEmpty()) {
-            ImageView image = new ImageView(this);
-            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            image.setBackgroundColor(resColor(R.color.green_dark));
-            LinearLayout.LayoutParams imageParams = new LinearLayout.LayoutParams(dp(96), dp(54));
-            imageParams.setMargins(0, 0, dp(12), 0);
-            image.setLayoutParams(imageParams);
-            row.addView(image);
-            loadStoryImage(image, thumbnail, 96);
-        }
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
@@ -4100,13 +4124,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         titleParams.setMargins(0, dp(3), 0, dp(4));
         title.setLayoutParams(titleParams);
         texts.addView(title);
-
-        TextView meta = new TextView(this);
-        meta.setText(story.group.isEmpty()
-                ? arabic(story.chapters.size()) + " فصول" : story.group);
-        meta.setTextSize(11f);
-        meta.setTextColor(resColor(R.color.gold_accent));
-        texts.addView(meta);
 
         row.addView(texts);
         row.setOnClickListener(v -> showStory(story));
@@ -4152,25 +4169,14 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             content.addView(body);
         }
 
-        if (!story.events.isEmpty()) {
-            content.addView(hadithHeading("المواقف"));
-            for (StoryPoint point : story.events) {
-                TextView line = storyLine("• " + point.text
-                        + (point.reference.isEmpty() ? "" : " (" + point.reference + ")"),
-                        14f, R.color.sage);
-                line.setLineSpacing(dp(4), 1f);
-                content.addView(line);
-            }
-        }
-
         if (!story.lessons.isEmpty()) {
-            content.addView(hadithHeading("الدروس"));
+            content.addView(storySectionHeader("الدروس"));
             for (StoryPoint point : story.lessons) {
                 LinearLayout item = new LinearLayout(this);
                 item.setOrientation(LinearLayout.VERTICAL);
                 LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                itemParams.setMargins(0, 0, 0, dp(10));
+                itemParams.setMargins(0, 0, 0, dp(12));
                 item.setLayoutParams(itemParams);
                 if (!point.title.isEmpty()) {
                     TextView heading = storyLine(point.title, 14f, R.color.gold_accent);
@@ -4184,6 +4190,21 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     item.addView(storyLine(point.reference, 11f, R.color.sage_dim));
                 }
                 content.addView(item);
+            }
+        }
+
+        if (!story.events.isEmpty()) {
+            content.addView(storySectionHeader("المواقف"));
+            for (StoryPoint point : story.events) {
+                TextView line = storyLine("• " + point.text
+                        + (point.reference.isEmpty() ? "" : " (" + point.reference + ")"),
+                        14f, R.color.sage);
+                line.setLineSpacing(dp(4), 1f);
+                LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lineParams.setMargins(0, 0, 0, dp(6));
+                line.setLayoutParams(lineParams);
+                content.addView(line);
             }
         }
 
