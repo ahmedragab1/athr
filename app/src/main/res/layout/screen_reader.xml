@@ -145,7 +145,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:layout_marginBottom="38dp"
+        android:layout_marginBottom="48dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="8dp"
@@ -179,15 +179,6 @@
             android:textColor="@color/green_dark"
             android:textSize="14sp" />
 
-        <ImageView
-            android:id="@+id/tasmee3_reset"
-            android:layout_width="52dp"
-            android:layout_height="52dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/bg_tasmee3_reset"
-            android:contentDescription="إعادة"
-            android:padding="13dp"
-            android:src="@drawable/ic_tasmee3_reset" />
     </LinearLayout>
 
 </FrameLayout>

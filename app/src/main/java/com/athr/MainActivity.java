@@ -419,17 +419,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
     }
 
-    private void tasmee3Reset() {
-        if (!tasmee3.on) {
-            return;
-        }
-        tasmee3.clear();
-        Ayah start = db == null ? null : db.firstAyahOnPage(currentPage);
-        tasmee3.ayah = start == null ? 0 : start.ayah;
-        Log.d(TAG, "TSM reset from=" + tasmee3.ayah + " page=" + currentPage);
-        refreshReaderPage();
-    }
-
     private void tasmee3NextAyah() {
         Ayah cursor = tasmee3Cursor();
         if (cursor == null) {
@@ -728,7 +717,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         });
         view.findViewById(R.id.tasmee3_next_ayah).setOnClickListener(v -> tasmee3NextAyah());
         view.findViewById(R.id.tasmee3_next_word).setOnClickListener(v -> tasmee3NextWord());
-        view.findViewById(R.id.tasmee3_reset).setOnClickListener(v -> tasmee3Reset());
         applyTasmee3Chrome();
         Log.d(TAG, "reader screen=" + System.identityHashCode(view)
                 + " adapter=" + System.identityHashCode(adapter)
@@ -1730,10 +1718,15 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             offset += recitationFooter.getHeight();
         }
         // the memorisation bar owns the strip above the footer while it is on: the pill sits
-        // above it rather than on it
+        // above the bar rather than on it, and the bar's own offset is read here so the two
+        // move together if the bar is ever shifted again
         if (tasmee3.on) {
-            offset += Math.max(tasmee3Bar == null ? 0 : tasmee3Bar.getHeight(),
-                    Math.round(54 * density));
+            int barHeight = tasmee3Bar == null
+                    ? Math.round(46 * density) : tasmee3Bar.getHeight();
+            offset = Math.round(48 * density) + barHeight + Math.round(8 * density);
+            if (recitationFooter != null && recitationFooter.getVisibility() == View.VISIBLE) {
+                offset += recitationFooter.getHeight();
+            }
         }
         showPlayerPill(offset);
         Log.d(TAG, "pill shown: sura=" + playingSura + " ayah=" + playingAyah + " margin=" + offset
