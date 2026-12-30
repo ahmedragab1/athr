@@ -161,6 +161,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private View recitationFooter;
     private PopupWindow playerPill;
     private PageAdapter readerAdapter;
+    /** The reader's pager, and a refresh waiting for it to be idle. */
+    private RecyclerView readerList;
+    private boolean readerRefreshPending;
     /** How long the launch screen stays, at least. */
     private static final long SPLASH_MS = 1600;
     private long splashShownAt;
@@ -322,23 +325,68 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
      * moment the bookmark is added or removed.
      */
     private void refreshReaderPage() {
-        if (readerAdapter == null || container == null || container.getChildCount() == 0) {
+        if (readerAdapter == null || readerList == null || container == null
+                || container.getChildCount() == 0) {
             return;
         }
         if (container.getChildAt(0).findViewById(R.id.ayah_list) == null) {
             return;
         }
-        final int page = Math.max(1, Math.min(currentPage, readerAdapter.getItemCount()));
-        // posted: the sheet is still dismissing and a layout pass may be running, and a
-        // notify during a layout throws. One item, the page on screen, so the pager keeps
-        // its position and the rest of the page is not rebuilt.
-        container.post(() -> {
-            if (readerAdapter == null) {
+        readerRefreshPending = true;
+        scheduleReaderRefresh();
+    }
+
+    /**
+     * Runs the pending refresh on the next frame, but only while the pager is idle. A
+     * RecyclerView notification during a settle leaves the snap helper mid-transition, which
+     * is what wedged the reader: the page was marked, the pager stopped settling, and nothing
+     * scrolled afterwards. When the pager is busy the refresh stays pending and the scroll
+     * listener calls back here the moment it reports idle.
+     */
+    private void scheduleReaderRefresh() {
+        if (!readerRefreshPending || readerList == null) {
+            return;
+        }
+        readerList.postOnAnimation(() -> {
+            if (!readerRefreshPending || readerList == null) {
                 return;
             }
-            readerAdapter.notifyItemChanged(page - 1);
-            Log.d(TAG, "RIB refresh page=" + page);
+            if (readerList.getScrollState() != RecyclerView.SCROLL_STATE_IDLE) {
+                Log.d(TAG, "RIB refresh waiting: pager state=" + readerList.getScrollState());
+                return;
+            }
+            readerRefreshPending = false;
+            rebindVisiblePage();
         });
+    }
+
+    /**
+     * Rebuilds the rows of the page that is on screen, in place. No RecyclerView
+     * notification at all, so the pager never sees an item change and cannot be left
+     * mid-settle; the page keeps its position and its size because only its row children are
+     * replaced. The notification is the fallback for the case where the page has no live
+     * holder to rebuild.
+     */
+    private void rebindVisiblePage() {
+        if (readerAdapter == null || readerList == null) {
+            return;
+        }
+        if (!(readerList.getLayoutManager() instanceof LinearLayoutManager)) {
+            return;
+        }
+        LinearLayoutManager manager = (LinearLayoutManager) readerList.getLayoutManager();
+        int index = manager.findFirstVisibleItemPosition();
+        if (index == RecyclerView.NO_POSITION || index >= readerAdapter.getItemCount()) {
+            return;
+        }
+        RecyclerView.ViewHolder holder = readerList.findViewHolderForAdapterPosition(index);
+        if (holder instanceof PageAdapter.VH) {
+            readerAdapter.onBindViewHolder((PageAdapter.VH) holder, index);
+            Log.d(TAG, "RIB refresh in place index=" + index + " page=" + (index + 1));
+            return;
+        }
+        readerAdapter.notifyItemChanged(index);
+        Log.d(TAG, "RIB refresh notify index=" + index + " page=" + (index + 1));
     }
 
     private void checkNavItem(int id) {
@@ -517,6 +565,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
 
         RecyclerView list = view.findViewById(R.id.ayah_list);
+        readerList = list;
+        readerRefreshPending = false;
         final LinearLayoutManager manager =
                 new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false);
         list.setLayoutManager(manager);
@@ -579,6 +629,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                             currentPage = shown;
                             savePage(shown);
                         }
+                    }
+                    if (readerRefreshPending) {
+                        scheduleReaderRefresh();
                     }
                 }
             }
