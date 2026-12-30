@@ -3634,10 +3634,19 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     SQLiteDatabase.CONFLICT_REPLACE);
         }
 
+        /**
+         * The ayahs of this sura that carry a saved mark, with the same notion of "saved" the
+         * bookmarks list uses.
+         *
+         * The list is "SELECT b.sura, b.ayah, s.name_ar FROM bookmark b JOIN sura s ON
+         * s.id = b.sura", with no filter on kind. This query used to add "AND kind = 0" while
+         * the ayah sheet's other control saves kind 1, so an ayah saved with that control
+         * appeared in the list and was invisible to the page. Both now mean the same thing.
+         */
         Set<Integer> bookmarkedAyahs(int sura) {
             Set<Integer> out = new HashSet<>();
             try (Cursor cursor = getReadableDatabase().rawQuery(
-                    "SELECT ayah FROM bookmark WHERE sura = ? AND kind = 0",
+                    "SELECT DISTINCT ayah FROM bookmark WHERE sura = ?",
                     new String[]{String.valueOf(sura)})) {
                 while (cursor.moveToNext()) {
                     out.add(cursor.getInt(0));
@@ -3654,6 +3663,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 if (cursor.moveToFirst()) {
                     database.delete("bookmark", "sura = ? AND ayah = ? AND kind = ?",
                             new String[]{String.valueOf(sura), String.valueOf(ayah), String.valueOf(kind)});
+                    Log.d(TAG, "BMK delete sura=" + sura + " ayah=" + ayah + " kind=" + kind
+                            + " nowMarked=" + bookmarkedAyahs(sura).size());
                     return false;
                 }
             }
@@ -3662,7 +3673,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             values.put("ayah", ayah);
             values.put("kind", kind);
             values.put("created_at", System.currentTimeMillis());
-            database.insertWithOnConflict("bookmark", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+            long rowId = database.insertWithOnConflict("bookmark", null, values,
+                    SQLiteDatabase.CONFLICT_REPLACE);
+            Log.d(TAG, "BMK save sura=" + sura + " ayah=" + ayah + " kind=" + kind
+                    + " rowId=" + rowId + " nowMarked=" + bookmarkedAyahs(sura).size());
             return true;
         }
 
