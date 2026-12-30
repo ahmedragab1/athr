@@ -14,9 +14,9 @@
         android:id="@+id/sura_number"
         android:layout_width="40dp"
         android:layout_height="40dp"
-        android:background="@drawable/bg_sura_number"
+        android:background="@drawable/bg_sura_number_dark"
         android:gravity="center"
-        android:textColor="@color/green_deep"
+        android:textColor="@color/gold_bright"
         android:textSize="13sp" />
 
     <LinearLayout
@@ -30,7 +30,7 @@
             android:id="@+id/sura_name"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textColor="@color/ink"
+            android:textColor="@color/cream"
             android:textSize="17sp" />
 
         <TextView
@@ -38,7 +38,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:textColor="@color/muted"
+            android:textColor="@color/sage"
             android:textSize="12sp" />
     </LinearLayout>
 
@@ -46,6 +46,6 @@
         android:id="@+id/sura_side"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:textColor="@color/muted"
+        android:textColor="@color/sage"
         android:textSize="12sp" />
 </LinearLayout>

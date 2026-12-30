@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sura number on a dark list row: the light green disc is unreadable there, so the
+     list uses its own disc with the theme's gold ring. bg_sura_number stays as it is for
+     the reader's tajweed legend, which tints it with each rule's own colour. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="@color/tile" />
+    <stroke android:width="1dp" android:color="@color/card_border" />
+</shape>

@@ -15,7 +15,7 @@
         android:id="@+id/reader_header"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/green_dark"
+        android:background="@color/header"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="12dp"
@@ -29,7 +29,7 @@
             android:layout_height="wrap_content"
             android:padding="6dp"
             android:text="رجوع"
-            android:textColor="@color/gold_light"
+            android:textColor="@color/gold_bright"
             android:textSize="13sp" />
 
         <TextView
@@ -38,7 +38,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:gravity="center"
-            android:textColor="@color/white"
+            android:textColor="@color/cream"
             android:textSize="17sp"
             android:textStyle="bold" />
 

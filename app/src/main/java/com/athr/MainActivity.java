@@ -472,7 +472,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         View tile = LayoutInflater.from(this).inflate(R.layout.item_tile, grid, false);
         ImageView image = tile.findViewById(R.id.tile_icon);
         image.setImageResource(icon);
-        image.setColorFilter(ResourcesCompat.getColor(getResources(), R.color.green_dark, null));
+        image.setColorFilter(ResourcesCompat.getColor(getResources(), R.color.gold_bright, null));
         ((TextView) tile.findViewById(R.id.tile_label)).setText(label);
         tile.setOnClickListener(v -> action.run());
         grid.addView(tile);
@@ -1769,14 +1769,14 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         heading.setText(title);
         heading.setTextSize(15f);
         heading.setTypeface(null, Typeface.BOLD);
-        heading.setTextColor(ResourcesCompat.getColor(getResources(), R.color.green_dark, null));
+        heading.setTextColor(ResourcesCompat.getColor(getResources(), R.color.gold_accent, null));
         parent.addView(heading);
 
         TextView text = new TextView(this);
         text.setText(body);
         text.setTextSize(14f);
         text.setLineSpacing(dp(4), 1f);
-        text.setTextColor(ResourcesCompat.getColor(getResources(), R.color.muted, null));
+        text.setTextColor(ResourcesCompat.getColor(getResources(), R.color.sage, null));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.setMargins(0, dp(6), 0, dp(18));

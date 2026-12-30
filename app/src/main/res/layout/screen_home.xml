@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fillViewport="true"
-    android:background="@color/paper">
+    android:background="@color/app_bg">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -26,7 +26,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="أثر"
-                android:textColor="@color/gold_light"
+                android:textColor="@color/cream"
                 android:textSize="32sp"
                 android:textStyle="bold" />
 
@@ -35,7 +35,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:text="مصحفك، بتجويده وتفسيره"
-                android:textColor="#CFE0D6"
+                android:textColor="@color/sage"
                 android:textSize="13sp" />
 
             <TextView
@@ -45,7 +45,7 @@
                 android:layout_gravity="end"
                 android:paddingTop="10dp"
                 android:text="عن التطبيق والتراخيص"
-                android:textColor="@color/gold_light"
+                android:textColor="@color/gold_bright"
                 android:textSize="12sp" />
         </LinearLayout>
 
@@ -68,7 +68,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="متابعة القراءة"
-                    android:textColor="@color/gold"
+                    android:textColor="@color/gold_accent"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
@@ -77,7 +77,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:textColor="@color/ink"
+                    android:textColor="@color/cream"
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
@@ -86,7 +86,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:textColor="@color/muted"
+                    android:textColor="@color/sage"
                     android:textSize="12sp" />
 
                 <com.google.android.material.progressindicator.LinearProgressIndicator
@@ -94,19 +94,24 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    app:trackColor="@color/green_soft"
-                    app:indicatorColor="@color/green_dark"
+                    app:trackColor="@color/progress_track"
+                    app:indicatorColor="@color/gold_bright"
                     app:trackCornerRadius="4dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <!-- The ayah of the day stays on paper. Its text is tajweed-coloured, and the
+             darkest classes (madd lazim #000EBC, ikhfa #9400A8) fall to 1.2:1 on the
+             theme's dark card, which would erase letters. Everything around it is dark. -->
         <com.google.android.material.card.MaterialCardView
             style="@style/Athr.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:layout_marginEnd="16dp"
-            android:layout_marginTop="14dp">
+            android:layout_marginTop="14dp"
+            app:cardBackgroundColor="@color/paper"
+            app:strokeColor="@color/gold">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -179,8 +184,8 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="20dp"
             android:layout_marginTop="20dp"
-            android:text="اختصارات"
-            android:textColor="@color/green_dark"
+            android:text="الوصول السريع"
+            android:textColor="@color/cream"
             android:textSize="15sp"
             android:textStyle="bold" />
 

@@ -22,4 +22,23 @@
          background so the system splash and the app splash never flash different colours -->
     <color name="ic_launcher_background">#09231D</color>
     <color name="splash_background">#09231D</color>
+    <!-- The dark theme, sampled from the approved home-screen design.
+         The mushaf page keeps the light paper palette above: these are the chrome
+         colours only, so the page, its frame, the medallions, the ribbon and the
+         tajweed colours are untouched by a change here. -->
+    <color name="app_bg">#0A211B</color>
+    <color name="header">#12332A</color>
+    <color name="header_top">#17423A</color>
+    <color name="card">#243E2F</color>
+    <color name="card_border">#4D6450</color>
+    <color name="tile">#152C26</color>
+    <color name="tile_border">#233A34</color>
+    <color name="nav_bar">#061510</color>
+    <color name="divider">#1E332C</color>
+    <color name="progress_track">#425341</color>
+    <color name="cream">#F2EFE0</color>
+    <color name="sage">#8FB3A9</color>
+    <color name="sage_dim">#758C84</color>
+    <color name="gold_accent">#C9A24B</color>
+    <color name="gold_bright">#D6B25E</color>
 </resources>

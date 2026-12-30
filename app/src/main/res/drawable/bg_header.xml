@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The header ground: the design's top green, fading into the page background so the
+     header and the screen read as one surface rather than a card on top of it. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <corners android:bottomLeftRadius="28dp" android:bottomRightRadius="28dp" />
-    <gradient android:startColor="@color/green_dark" android:endColor="@color/green_deep"
+    <gradient android:startColor="@color/header_top" android:endColor="@color/app_bg"
         android:angle="270" />
 </shape>
