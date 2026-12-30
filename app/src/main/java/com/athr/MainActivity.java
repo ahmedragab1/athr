@@ -10,6 +10,8 @@ import android.content.res.Resources;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -615,6 +617,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         addTile(grid, R.drawable.ic_bookmark, "العلامات", () -> showBookmarks());
         addTile(grid, R.drawable.ic_scroll, "أسباب النزول", () -> comingSoon("أسباب النزول"));
         addTile(grid, R.drawable.ic_scroll, "الأحاديث", () -> showHadithBooks());
+        addTile(grid, R.drawable.ic_scroll, "قصص", () -> showStories());
         addTile(grid, R.drawable.ic_search, "البحث", () -> showSearch());
         addTile(grid, R.drawable.ic_clock, "المواقيت", () -> comingSoon("المواقيت"));
         addTile(grid, R.drawable.ic_settings, "الإعدادات", () -> comingSoon("الإعدادات"));
@@ -2347,6 +2350,18 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         sharhLibrary.setLayoutParams(sharhLibraryParams);
         sharhLibrary.setOnClickListener(v -> showSharhLibrary());
         content.addView(sharhLibrary);
+
+        TextView storiesLink = new TextView(this);
+        storiesLink.setText("قصص الأنبياء والصحابة ›");
+        storiesLink.setTextSize(15f);
+        storiesLink.setTypeface(null, Typeface.BOLD);
+        storiesLink.setTextColor(resColor(R.color.gold_bright));
+        LinearLayout.LayoutParams storiesParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        storiesParams.setMargins(0, 0, 0, dp(10));
+        storiesLink.setLayoutParams(storiesParams);
+        storiesLink.setOnClickListener(v -> showStories());
+        content.addView(storiesLink);
         setScreen(view);
         checkNavItem(R.id.nav_hadiths);
     }
@@ -3811,6 +3826,570 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 }
                 applySharhRowState(edition);
             });
+        }
+    }
+
+
+    // ---------------------------------------------------------------- stories
+
+    /** One story as it is stored in assets/stories, with the shape the sample defined. */
+    static class Story {
+        String id = "";
+        String name = "";
+        String title = "";
+        String summary = "";
+        String fullName = "";
+        String group = "";
+        String readingText = "";
+        String status = "";
+        String statusNote = "";
+        String sourcesNote = "";
+        int readingMinutes;
+        final List<StoryChapter> chapters = new ArrayList<>();
+        final List<StoryPoint> events = new ArrayList<>();
+        final List<StoryPoint> lessons = new ArrayList<>();
+        final List<StorySource> sources = new ArrayList<>();
+        final List<StoryPoint> review = new ArrayList<>();
+
+        boolean hasImage() {
+            for (StoryChapter chapter : chapters) {
+                if (!chapter.image.isEmpty()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        String thumbnail() {
+            for (StoryChapter chapter : chapters) {
+                if (!chapter.image.isEmpty()) {
+                    return chapter.image;
+                }
+            }
+            return "";
+        }
+    }
+
+    static class StoryChapter {
+        String title = "";
+        String body = "";
+        String image = "";
+    }
+
+    static class StoryPoint {
+        String title = "";
+        String text = "";
+        String reference = "";
+    }
+
+    static class StorySource {
+        String label = "";
+        String quote = "";
+        String reference = "";
+    }
+
+    /** The stories, read once from assets. */
+    private List<Story> stories;
+
+    /** Decoded story pictures, small and few: eight is more than any screen shows at once. */
+    private final Map<String, Bitmap> storyImages =
+            new LinkedHashMap<String, Bitmap>(8, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Bitmap> eldest) {
+                    return size() > 8;
+                }
+            };
+
+    private void showStories() {
+        exitFullScreen();
+        View view = inflate(R.layout.screen_stories);
+        view.findViewById(R.id.stories_back).setOnClickListener(v -> showHome());
+        final LinearLayout content = view.findViewById(R.id.stories_content);
+        TextView loading = new TextView(this);
+        loading.setText("جارٍ التحميل…");
+        loading.setTextSize(13f);
+        loading.setTextColor(resColor(R.color.sage));
+        content.addView(loading);
+        setScreen(view);
+        new Thread(() -> {
+            final List<Story> loaded = loadStories();
+            runOnUiThread(() -> renderStories(content, loaded));
+        }).start();
+    }
+
+    private List<Story> loadStories() {
+        if (stories != null) {
+            return stories;
+        }
+        List<Story> out = new ArrayList<>();
+        try {
+            String[] files = getAssets().list("stories");
+            if (files != null) {
+                List<String> names = new ArrayList<>();
+                for (String file : files) {
+                    if (file.endsWith(".json") && !"source_card.json".equals(file)) {
+                        names.add(file);
+                    }
+                }
+                Collections.sort(names);
+                for (String file : names) {
+                    try {
+                        JSONObject json = new JSONObject(new String(
+                                readAsset(getAssets(), "stories/" + file), StandardCharsets.UTF_8));
+                        out.add(parseStory(json));
+                    } catch (Exception e) {
+                        Log.d(TAG, "story " + file + ": " + e.getMessage());
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "stories list: " + e.getMessage());
+        }
+        Collections.sort(out, (a, b) -> {
+            int left = storyGroupRank(a.group);
+            int right = storyGroupRank(b.group);
+            return left != right ? left - right : a.name.compareTo(b.name);
+        });
+        Log.d(TAG, "stories loaded: " + out.size());
+        stories = out;
+        return out;
+    }
+
+    private static int storyGroupRank(String group) {
+        if ("نبي".equals(group)) {
+            return 0;
+        }
+        return "تابعي".equals(group) ? 2 : 1;
+    }
+
+    private Story parseStory(JSONObject json) {
+        Story story = new Story();
+        story.id = json.optString("id");
+        story.name = json.optString("name");
+        story.title = json.optString("title");
+        story.summary = json.optString("summary");
+        story.fullName = json.optString("fullName");
+        story.group = json.optString("group");
+        story.readingText = json.optString("readingText");
+        story.status = json.optString("status");
+        story.statusNote = json.optString("statusNote");
+        story.sourcesNote = json.optString("sourcesNote");
+        story.readingMinutes = json.optInt("readingMinutes");
+        JSONArray chapters = json.optJSONArray("chapters");
+        for (int i = 0; chapters != null && i < chapters.length(); i++) {
+            JSONObject item = chapters.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            StoryChapter chapter = new StoryChapter();
+            chapter.title = item.optString("title");
+            chapter.body = item.optString("body");
+            chapter.image = item.optString("image");
+            story.chapters.add(chapter);
+        }
+        JSONArray events = json.optJSONArray("events");
+        for (int i = 0; events != null && i < events.length(); i++) {
+            JSONObject item = events.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            StoryPoint point = new StoryPoint();
+            point.text = item.optString("text");
+            point.reference = item.optString("page");
+            story.events.add(point);
+        }
+        JSONArray lessons = json.optJSONArray("lessons");
+        for (int i = 0; lessons != null && i < lessons.length(); i++) {
+            JSONObject item = lessons.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            StoryPoint point = new StoryPoint();
+            point.title = item.optString("title");
+            point.text = item.optString("text");
+            point.reference = item.optString("reference");
+            story.lessons.add(point);
+        }
+        JSONArray sources = json.optJSONArray("sources");
+        for (int i = 0; sources != null && i < sources.length(); i++) {
+            JSONObject item = sources.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            StorySource source = new StorySource();
+            source.label = item.optString("label");
+            source.quote = item.optString("quote");
+            source.reference = item.optString("reference");
+            story.sources.add(source);
+        }
+        JSONArray review = json.optJSONArray("reviewNotes");
+        for (int i = 0; review != null && i < review.length(); i++) {
+            JSONObject item = review.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            StoryPoint point = new StoryPoint();
+            point.title = item.optString("title");
+            point.text = item.optString("text");
+            story.review.add(point);
+        }
+        return story;
+    }
+
+    private void renderStories(LinearLayout content, List<Story> list) {
+        content.removeAllViews();
+        if (list.isEmpty()) {
+            content.addView(storyLine("لم تُقرأ القصص من ملفات التطبيق.", 13f, R.color.sage));
+            return;
+        }
+        String lastGroup = "";
+        for (Story story : list) {
+            if (!story.group.equals(lastGroup)) {
+                content.addView(libraryGroupLabel(story.group.isEmpty() ? "قصص" : story.group));
+                lastGroup = story.group;
+            }
+            content.addView(storyRow(story));
+        }
+        TextView note = new TextView(this);
+        note.setText("القصص من «صفة الصفوة» لابن الجوزي، وكلها مسودات أولية غير معتمدة، "
+                + "ونصوص المصادر والملاحظات محفوظة كما وردت.");
+        note.setTextSize(11f);
+        note.setTextColor(resColor(R.color.sage_dim));
+        note.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(0, dp(6), 0, dp(10));
+        note.setLayoutParams(params);
+        content.addView(note);
+    }
+
+    private View storyRow(Story story) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setBackgroundColor(resColor(R.color.card));
+        int pad = dp(12);
+        row.setPadding(pad, pad, pad, pad);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowParams.setMargins(0, 0, 0, dp(10));
+        row.setLayoutParams(rowParams);
+
+        String thumbnail = story.thumbnail();
+        if (!thumbnail.isEmpty()) {
+            ImageView image = new ImageView(this);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            image.setBackgroundColor(resColor(R.color.green_dark));
+            LinearLayout.LayoutParams imageParams = new LinearLayout.LayoutParams(dp(96), dp(54));
+            imageParams.setMargins(0, 0, dp(12), 0);
+            image.setLayoutParams(imageParams);
+            row.addView(image);
+            loadStoryImage(image, thumbnail, 96);
+        }
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView name = new TextView(this);
+        name.setText(story.name);
+        name.setTextSize(15f);
+        name.setTypeface(null, Typeface.BOLD);
+        name.setTextColor(resColor(R.color.cream));
+        texts.addView(name);
+
+        TextView title = new TextView(this);
+        title.setText(story.title);
+        title.setTextSize(12f);
+        title.setTextColor(resColor(R.color.sage));
+        title.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleParams.setMargins(0, dp(3), 0, dp(4));
+        title.setLayoutParams(titleParams);
+        texts.addView(title);
+
+        TextView meta = new TextView(this);
+        meta.setText(story.readingMinutes > 0
+                ? arabic(story.readingMinutes) + " دقائق قراءة" : "مسودة");
+        meta.setTextSize(11f);
+        meta.setTextColor(resColor(R.color.gold_accent));
+        texts.addView(meta);
+
+        row.addView(texts);
+        row.setOnClickListener(v -> showStory(story));
+        return row;
+    }
+
+    private void showStory(Story story) {
+        exitFullScreen();
+        View view = inflate(R.layout.screen_story);
+        view.findViewById(R.id.story_back).setOnClickListener(v -> showStories());
+        ((TextView) view.findViewById(R.id.story_header_title)).setText(story.name);
+        LinearLayout content = view.findViewById(R.id.story_content);
+
+        TextView title = storyLine(story.title, 18f, R.color.gold_bright);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setLineSpacing(dp(4), 1f);
+        content.addView(title);
+
+        TextView summary = storyLine(story.summary, 14f, R.color.cream);
+        summary.setLineSpacing(dp(5), 1f);
+        LinearLayout.LayoutParams summaryParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        summaryParams.setMargins(0, dp(10), 0, dp(4));
+        summary.setLayoutParams(summaryParams);
+        content.addView(summary);
+
+        for (StoryChapter chapter : story.chapters) {
+            content.addView(hadithHeading(chapter.title));
+            if (!chapter.image.isEmpty()) {
+                ImageView image = new ImageView(this);
+                image.setAdjustViewBounds(true);
+                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                image.setBackgroundColor(resColor(R.color.green_dark));
+                LinearLayout.LayoutParams imageParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                imageParams.setMargins(0, 0, 0, dp(10));
+                image.setLayoutParams(imageParams);
+                content.addView(image);
+                loadStoryImage(image, chapter.image, 360);
+            }
+            TextView body = storyLine(chapter.body, 15f, R.color.cream);
+            body.setLineSpacing(dp(6), 1f);
+            content.addView(body);
+        }
+
+        if (!story.events.isEmpty()) {
+            content.addView(hadithHeading("المواقف"));
+            for (StoryPoint point : story.events) {
+                TextView line = storyLine("• " + point.text
+                        + (point.reference.isEmpty() ? "" : " (" + point.reference + ")"),
+                        14f, R.color.sage);
+                line.setLineSpacing(dp(4), 1f);
+                content.addView(line);
+            }
+        }
+
+        if (!story.lessons.isEmpty()) {
+            content.addView(hadithHeading("الدروس"));
+            for (StoryPoint point : story.lessons) {
+                LinearLayout item = new LinearLayout(this);
+                item.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                itemParams.setMargins(0, 0, 0, dp(10));
+                item.setLayoutParams(itemParams);
+                if (!point.title.isEmpty()) {
+                    TextView heading = storyLine(point.title, 14f, R.color.gold_accent);
+                    heading.setTypeface(null, Typeface.BOLD);
+                    item.addView(heading);
+                }
+                TextView text = storyLine(point.text, 14f, R.color.cream);
+                text.setLineSpacing(dp(4), 1f);
+                item.addView(text);
+                if (!point.reference.isEmpty()) {
+                    item.addView(storyLine(point.reference, 11f, R.color.sage_dim));
+                }
+                content.addView(item);
+            }
+        }
+
+        // Both blocks below are longer than the story itself, so they open closed.
+        if (!story.sources.isEmpty()) {
+            content.addView(collapsibleBlock(content, "المصادر والنصوص", () -> {
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                if (!story.sourcesNote.isEmpty()) {
+                    TextView note = storyLine(story.sourcesNote, 12f, R.color.sage);
+                    note.setLineSpacing(dp(3), 1f);
+                    box.addView(note);
+                }
+                for (StorySource source : story.sources) {
+                    TextView label = storyLine(source.label, 13f, R.color.gold_accent);
+                    label.setTypeface(null, Typeface.BOLD);
+                    LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    labelParams.setMargins(0, dp(10), 0, dp(4));
+                    label.setLayoutParams(labelParams);
+                    box.addView(label);
+                    TextView quote = storyLine(source.quote, 13f, R.color.cream);
+                    quote.setLineSpacing(dp(4), 1f);
+                    box.addView(quote);
+                    if (!source.reference.isEmpty()) {
+                        box.addView(storyLine(source.reference, 11f, R.color.sage_dim));
+                    }
+                }
+                for (String line : sourceCardLines()) {
+                    TextView card = storyLine(line, 11f, R.color.sage_dim);
+                    card.setLineSpacing(dp(3), 1f);
+                    box.addView(card);
+                }
+                return box;
+            }));
+        }
+
+        if (!story.review.isEmpty()) {
+            content.addView(collapsibleBlock(content, "تحتاج مراجعة", () -> {
+                LinearLayout box = new LinearLayout(this);
+                box.setOrientation(LinearLayout.VERTICAL);
+                for (StoryPoint point : story.review) {
+                    LinearLayout item = new LinearLayout(this);
+                    item.setOrientation(LinearLayout.VERTICAL);
+                    LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    itemParams.setMargins(0, 0, 0, dp(10));
+                    item.setLayoutParams(itemParams);
+                    if (!point.title.isEmpty()) {
+                        TextView heading = storyLine(point.title, 13f, R.color.gold_accent);
+                        heading.setTypeface(null, Typeface.BOLD);
+                        item.addView(heading);
+                    }
+                    TextView text = storyLine(point.text, 13f, R.color.cream);
+                    text.setLineSpacing(dp(4), 1f);
+                    item.addView(text);
+                    box.addView(item);
+                }
+                return box;
+            }));
+        }
+
+        content.addView(hadithHeading("القراءة والحالة"));
+        if (!story.readingText.isEmpty()) {
+            TextView reading = storyLine(story.readingText, 12f, R.color.sage);
+            reading.setLineSpacing(dp(3), 1f);
+            content.addView(reading);
+        }
+        TextView status = storyLine(story.status, 12f, R.color.gold_bright);
+        status.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusParams.setMargins(0, dp(8), 0, dp(4));
+        status.setLayoutParams(statusParams);
+        content.addView(status);
+        if (!story.statusNote.isEmpty()) {
+            TextView note = storyLine(story.statusNote, 12f, R.color.sage_dim);
+            note.setLineSpacing(dp(3), 1f);
+            content.addView(note);
+        }
+
+        setScreen(view);
+    }
+
+    /** A heading that opens and closes the block under it; closed until it is tapped. */
+    private View collapsibleBlock(LinearLayout parent, String title, java.util.concurrent.Callable<View> body) {
+        LinearLayout wrapper = new LinearLayout(this);
+        wrapper.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams wrapperParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wrapperParams.setMargins(0, dp(6), 0, dp(6));
+        wrapper.setLayoutParams(wrapperParams);
+
+        TextView header = new TextView(this);
+        header.setText("▸ " + title);
+        header.setTextSize(15f);
+        header.setTypeface(null, Typeface.BOLD);
+        header.setTextColor(resColor(R.color.gold_bright));
+        header.setPadding(0, dp(10), 0, dp(10));
+        wrapper.addView(header);
+
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setVisibility(View.GONE);
+        wrapper.addView(container);
+
+        header.setOnClickListener(v -> {
+            if (container.getVisibility() == View.VISIBLE) {
+                container.setVisibility(View.GONE);
+                header.setText("▸ " + title);
+                return;
+            }
+            if (container.getChildCount() == 0) {
+                try {
+                    container.addView(body.call());
+                } catch (Exception e) {
+                    Log.d(TAG, "story block " + title + ": " + e.getMessage());
+                }
+            }
+            container.setVisibility(View.VISIBLE);
+            header.setText("▾ " + title);
+        });
+        return wrapper;
+    }
+
+    /** The book card of the sample, so the edition and the Shamela id travel with every story. */
+    private List<String> sourceCardLines() {
+        List<String> lines = new ArrayList<>();
+        try {
+            JSONObject card = new JSONObject(new String(
+                    readAsset(getAssets(), "stories/source_card.json"), StandardCharsets.UTF_8));
+            String[] keys = {"book", "edition", "digitalCopy", "verification", "documentation"};
+            String[] labels = {"الكتاب", "الطبعة", "النص الرقمي", "التحقق", "التوثيق"};
+            for (int i = 0; i < keys.length; i++) {
+                String value = card.optString(keys[i]);
+                if (!value.isEmpty()) {
+                    lines.add(labels[i] + ": " + value);
+                }
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "story source card: " + e.getMessage());
+        }
+        return lines;
+    }
+
+    private TextView storyLine(String text, float size, int colorRes) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(size);
+        view.setTextColor(resColor(colorRes));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(0, 0, 0, dp(4));
+        view.setLayoutParams(params);
+        return view;
+    }
+
+    /** Decodes off the UI thread and sets the picture when it is ready. */
+    private void loadStoryImage(final ImageView view, final String path, final int widthDp) {
+        final int target = dp(widthDp);
+        new Thread(() -> {
+            final Bitmap bitmap = decodeStoryImage(path, target);
+            runOnUiThread(() -> {
+                if (bitmap == null) {
+                    view.setVisibility(View.GONE);
+                } else {
+                    view.setImageBitmap(bitmap);
+                }
+            });
+        }).start();
+    }
+
+    private Bitmap decodeStoryImage(String path, int targetWidth) {
+        String key = path + "@" + targetWidth;
+        Bitmap cached = storyImages.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            byte[] data = readAllBytes(getAssets().open(path));
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+            int sample = 1;
+            while (bounds.outWidth > 0 && bounds.outWidth / (sample * 2) >= targetWidth) {
+                sample *= 2;
+            }
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = sample;
+            Bitmap bitmap = BitmapFactory.decodeByteArray(data, 0, data.length, options);
+            if (bitmap != null) {
+                storyImages.put(key, bitmap);
+            }
+            return bitmap;
+        } catch (Exception e) {
+            Log.d(TAG, "story image " + path + ": " + e.getMessage());
+            return null;
         }
     }
 
