@@ -40,6 +40,7 @@ import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
 import android.widget.ImageView;
@@ -193,6 +194,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private final Map<String, TafsirRow> tafsirRows = new HashMap<>();
     /** The download in flight, if any: one at a time, so the progress is never ambiguous. */
     private TafsirDownload tafsirDownload;
+    /** The same, for the hadith books. */
+    private final Map<String, TafsirRow> hadithRows = new HashMap<>();
+    private HadithDownload hadithDownload;
     private final Map<String, Map<Integer, String>> tafsirCache =
             new LinkedHashMap<String, Map<Integer, String>>(8, 0.75f, true) {
                 @Override
@@ -244,6 +248,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             }
             if (id == R.id.nav_bookmarks) {
                 showBookmarks();
+                return true;
+            }
+            if (id == R.id.nav_hadiths) {
+                showHadithBooks();
                 return true;
             }
             if (id == R.id.nav_audio) {
@@ -592,7 +600,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         addTile(grid, R.drawable.ic_audio, "التلاوة", () -> comingSoon("التلاوة"));
         addTile(grid, R.drawable.ic_bookmark, "العلامات", () -> showBookmarks());
         addTile(grid, R.drawable.ic_scroll, "أسباب النزول", () -> comingSoon("أسباب النزول"));
-        addTile(grid, R.drawable.ic_search, "البحث", () -> comingSoon("البحث"));
+        addTile(grid, R.drawable.ic_scroll, "الأحاديث", () -> showHadithBooks());
+        addTile(grid, R.drawable.ic_search, "البحث", () -> showSearch());
         addTile(grid, R.drawable.ic_clock, "المواقيت", () -> comingSoon("المواقيت"));
         addTile(grid, R.drawable.ic_settings, "الإعدادات", () -> comingSoon("الإعدادات"));
 
@@ -1932,6 +1941,862 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
     }
 
+    // ---------------------------------------------------------------- hadith
+
+    /** One of the six collections the app can download. */
+    static class HadithBook {
+        final String id;
+        final String nameAr;
+        final String authorAr;
+        final long bytes;
+
+        HadithBook(String id, String nameAr, String authorAr, long bytes) {
+            this.id = id;
+            this.nameAr = nameAr;
+            this.authorAr = authorAr;
+            this.bytes = bytes;
+        }
+    }
+
+    /** The six books he chose, with the real size of the file the app downloads. */
+    static final HadithBook[] HADITH_BOOKS = {
+            new HadithBook("bukhari", "صحيح البخاري", "الإمام البخاري (ت ٢٥٦هـ)", 9409647L),
+            new HadithBook("muslim", "صحيح مسلم", "الإمام مسلم (ت ٢٦١هـ)", 8329204L),
+            new HadithBook("abudawud", "سنن أبي داود", "أبو داود السجستاني (ت ٢٧٥هـ)", 6623115L),
+            new HadithBook("tirmidhi", "جامع الترمذي", "الترمذي (ت ٢٧٩هـ)", 6583667L),
+            new HadithBook("nasai", "سنن النسائي", "النسائي (ت ٣٠٣هـ)", 6447219L),
+            new HadithBook("ibnmajah", "سنن ابن ماجه", "ابن ماجه القزويني (ت ٢٧٣هـ)", 4971752L),
+    };
+
+    /** The map of the six books' section titles, read from the bundled asset once. */
+    private JSONObject hadithSections;
+
+    interface HadithVisitor {
+        boolean visit(JSONArray row);
+    }
+
+    /**
+     * What search compares. The marks come off, so a bare "الصلاة" finds "الصَّلَاة" in the
+     * Quran and in a matn alike: tashkeel, tatweel and the Quranic annotation marks are
+     * dropped; alef with hamza above, below or a madda becomes a bare alef, as does alef
+     * wasla; alef maqsura becomes ya; ta marbuta becomes ha, which is how it is pronounced
+     * when the word is not in construct. Everything that is not an Arabic letter or a digit
+     * becomes a space, and runs of spaces collapse.
+     */
+    static String normalizeArabic(String text) {
+        if (text == null) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if ((c >= '\u0610' && c <= '\u061A') || (c >= '\u064B' && c <= '\u065F')
+                    || (c >= '\u06D6' && c <= '\u06ED') || c == '\u0670' || c == '\u0640') {
+                continue;
+            }
+            if (c == '\u0623' || c == '\u0625' || c == '\u0622' || c == '\u0671') {
+                c = '\u0627';
+            } else if (c == '\u0649') {
+                c = '\u064A';
+            } else if (c == '\u0629') {
+                c = '\u0647';
+            }
+            if ((c >= '\u0600' && c <= '\u06FF') || Character.isDigit(c)) {
+                out.append(c);
+            } else {
+                out.append(' ');
+            }
+        }
+        return out.toString().replaceAll("\\s+", " ").trim();
+    }
+
+    /** The grade in Arabic, whatever language the source used for it. */
+    static String hadithGradeAr(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return "";
+        }
+        String v = value.trim();
+        String low = v.toLowerCase(Locale.US);
+        if (low.contains("bukhari") && low.contains("muslim")) {
+            return "صحيح — متفق عليه";
+        }
+        if (low.contains("hasan") && low.contains("sahih")) {
+            return "حسن صحيح";
+        }
+        if (low.contains("isnaad") || low.contains("isnad")) {
+            if (low.contains("hasan")) {
+                return "إسناده حسن";
+            }
+            if (low.contains("sahih")) {
+                return "إسناده صحيح";
+            }
+        }
+        if (low.contains("sahih")) {
+            return "صحيح";
+        }
+        if (low.contains("hasan")) {
+            return "حسن";
+        }
+        if (low.contains("da'if") || low.contains("daif") || low.contains("zaeef")
+                || low.contains("da`if")) {
+            return "ضعيف";
+        }
+        if (low.contains("munkar")) {
+            return "منكر";
+        }
+        if (low.contains("shadh") || low.contains("shaz")) {
+            return "شاذ";
+        }
+        if (low.contains("maudu") || low.contains("mawdu")) {
+            return "موضوع";
+        }
+        if (low.contains("matruk")) {
+            return "متروك";
+        }
+        return v;
+    }
+
+    /** The grader's name in Arabic where the source gives it in Latin letters. */
+    static String hadithGraderAr(String name) {
+        if (name == null || name.trim().isEmpty()) {
+            return "";
+        }
+        String n = name.trim();
+        String low = n.toLowerCase(Locale.US);
+        if (low.contains("albani")) {
+            return "الألباني";
+        }
+        if (low.contains("arna")) {
+            return "شعيب الأرناؤوط";
+        }
+        if (low.contains("shakir")) {
+            return "أحمد محمد شاكر";
+        }
+        if (low.contains("zubair") || low.contains("zubayr")) {
+            return "زبير علي زئي";
+        }
+        if (low.contains("darussalam") || low.contains("dar as salam")) {
+            return "دار السلام";
+        }
+        if (low.contains("baqi")) {
+            return "محمد فؤاد عبد الباقي";
+        }
+        if (low.contains("bukhari")) {
+            return "البخاري";
+        }
+        if (low.contains("muslim")) {
+            return "مسلم";
+        }
+        if (low.contains("tirmidhi")) {
+            return "الترمذي";
+        }
+        if (low.contains("abu dawud") || low.contains("abudawud")) {
+            return "أبو داود";
+        }
+        if (low.contains("nasai")) {
+            return "النسائي";
+        }
+        if (low.contains("ibn majah")) {
+            return "ابن ماجه";
+        }
+        if (low.contains("hakim")) {
+            return "الحاكم";
+        }
+        if (low.contains("ahmad")) {
+            return "أحمد شاكر";
+        }
+        return n;
+    }
+
+    private File hadithDir() {
+        return new File(getFilesDir(), "hadith");
+    }
+
+    private File hadithFile(String id) {
+        return new File(hadithDir(), id + ".jsonl.gz");
+    }
+
+    /** Section titles per book, from the bundled asset: {book: {section: title}}. */
+    private JSONObject hadithSectionTitles() {
+        if (hadithSections == null) {
+            try {
+                hadithSections = new JSONObject(new String(
+                        readAsset(getAssets(), "hadith_chapters.json"), StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                Log.d(TAG, "hadith chapters asset: " + e.getMessage());
+                hadithSections = new JSONObject();
+            }
+        }
+        return hadithSections;
+    }
+
+    private String hadithSectionTitle(String bookId, int section) {
+        JSONObject book = hadithSectionTitles().optJSONObject(bookId);
+        JSONObject sections = book == null ? null : book.optJSONObject("sections");
+        String title = sections == null ? "" : sections.optString(String.valueOf(section));
+        return title == null ? "" : title;
+    }
+
+    private HadithBook hadithBook(String id) {
+        for (HadithBook book : HADITH_BOOKS) {
+            if (book.id.equals(id)) {
+                return book;
+            }
+        }
+        return null;
+    }
+
+    /** Streams one collection's file, newest read at the end of the file, in order. */
+    private void forEachHadith(String id, HadithVisitor visitor) {
+        File file = hadithFile(id);
+        if (!file.isFile()) {
+            return;
+        }
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                new GZIPInputStream(new FileInputStream(file)), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.isEmpty()) {
+                    continue;
+                }
+                if (!visitor.visit(new JSONArray(line))) {
+                    return;
+                }
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "hadith read " + id + ": " + e.getMessage());
+        }
+    }
+
+    private void showHadithBooks() {
+        exitFullScreen();
+        View view = inflate(R.layout.screen_hadith_books);
+        view.findViewById(R.id.hadith_books_back).setOnClickListener(v -> showHome());
+        view.findViewById(R.id.hadith_books_search).setOnClickListener(v -> showSearch());
+        LinearLayout content = view.findViewById(R.id.hadith_books_content);
+        hadithRows.clear();
+        for (HadithBook book : HADITH_BOOKS) {
+            content.addView(hadithBookRow(book));
+        }
+        TextView note = new TextView(this);
+        note.setText("الكتب تُنزَّل من hadith-api (fawazahmed0) بترخيص Unlicense، وتُحفظ داخل "
+                + "التطبيق فتعمل بعد ذلك بلا إنترنت. والدرجات منسوبة لمن صحّحها.");
+        note.setTextSize(11f);
+        note.setTextColor(resColor(R.color.sage_dim));
+        note.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        noteParams.setMargins(0, dp(6), 0, dp(10));
+        note.setLayoutParams(noteParams);
+        content.addView(note);
+        setScreen(view);
+        checkNavItem(R.id.nav_hadiths);
+    }
+
+    private View hadithBookRow(HadithBook book) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setBackgroundColor(resColor(R.color.card));
+        int pad = dp(14);
+        row.setPadding(pad, pad, pad, pad);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowParams.setMargins(0, 0, 0, dp(10));
+        row.setLayoutParams(rowParams);
+
+        TextView name = new TextView(this);
+        name.setText(book.nameAr);
+        name.setTextSize(15f);
+        name.setTypeface(null, Typeface.BOLD);
+        name.setTextColor(resColor(R.color.cream));
+        row.addView(name);
+
+        TextView meta = new TextView(this);
+        meta.setText(book.authorAr + " · " + sizeText(book.bytes));
+        meta.setTextSize(12f);
+        meta.setTextColor(resColor(R.color.sage));
+        LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        metaParams.setMargins(0, dp(4), 0, dp(10));
+        meta.setLayoutParams(metaParams);
+        row.addView(meta);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView action = new TextView(this);
+        action.setTextSize(13f);
+        action.setGravity(Gravity.CENTER);
+        action.setPadding(dp(16), dp(8), dp(16), dp(8));
+        actions.addView(action);
+
+        ProgressBar progress = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(
+                resColor(R.color.gold_accent)));
+        progress.setVisibility(View.GONE);
+        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        progressParams.setMargins(dp(12), 0, 0, 0);
+        progress.setLayoutParams(progressParams);
+        actions.addView(progress);
+
+        TextView status = new TextView(this);
+        status.setTextSize(12f);
+        status.setTextColor(resColor(R.color.sage));
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        statusParams.setMargins(dp(12), 0, 0, 0);
+        status.setLayoutParams(statusParams);
+        actions.addView(status);
+
+        TextView delete = new TextView(this);
+        delete.setText("حذف");
+        delete.setTextSize(13f);
+        delete.setGravity(Gravity.CENTER);
+        delete.setPadding(dp(14), dp(8), dp(14), dp(8));
+        delete.setBackgroundResource(R.drawable.bg_library_button_alt);
+        delete.setTextColor(resColor(R.color.green_dark));
+        LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        deleteParams.setMargins(dp(8), 0, 0, 0);
+        delete.setLayoutParams(deleteParams);
+        delete.setOnClickListener(v -> deleteHadithBook(book));
+        actions.addView(delete);
+
+        row.addView(actions);
+
+        TafsirRow holder = new TafsirRow();
+        holder.status = status;
+        holder.action = action;
+        holder.progress = progress;
+        holder.delete = delete;
+        hadithRows.put(book.id, holder);
+        action.setOnClickListener(v -> onHadithAction(book));
+        applyHadithRowState(book);
+        return row;
+    }
+
+    private void applyHadithRowState(HadithBook book) {
+        TafsirRow row = hadithRows.get(book.id);
+        if (row == null) {
+            return;
+        }
+        boolean running = hadithDownload != null && book.id.equals(hadithDownload.book.id);
+        boolean installed = db.installedHadithIds().contains(book.id);
+        if (row.delete != null) {
+            row.delete.setVisibility(installed && !running ? View.VISIBLE : View.GONE);
+        }
+        if (running) {
+            row.action.setText("إلغاء");
+            row.action.setBackgroundResource(R.drawable.bg_library_button_alt);
+            row.action.setTextColor(resColor(R.color.green_dark));
+            row.progress.setVisibility(View.VISIBLE);
+            row.status.setVisibility(View.VISIBLE);
+            row.status.setText(hadithDownload.progressText);
+            return;
+        }
+        row.progress.setVisibility(View.GONE);
+        row.status.setVisibility(View.VISIBLE);
+        if (installed) {
+            row.action.setText("فتح");
+            row.action.setBackgroundResource(R.drawable.bg_library_button);
+            row.action.setTextColor(resColor(R.color.white));
+            row.status.setText("مُحمّل · " + sizeText(hadithFile(book.id).length()));
+        } else {
+            row.action.setText("تحميل");
+            row.action.setBackgroundResource(R.drawable.bg_library_button);
+            row.action.setTextColor(resColor(R.color.white));
+            row.status.setText("غير مُحمّل");
+        }
+    }
+
+    private void onHadithAction(HadithBook book) {
+        if (hadithDownload != null && book.id.equals(hadithDownload.book.id)) {
+            hadithDownload.cancel();
+            return;
+        }
+        if (db.installedHadithIds().contains(book.id)) {
+            showHadithChapters(book);
+            return;
+        }
+        startHadithDownload(book);
+    }
+
+    private void deleteHadithBook(HadithBook book) {
+        hadithFile(book.id).delete();
+        db.removeInstalledHadith(book.id);
+        applyHadithRowState(book);
+        toast("حُذف " + book.nameAr);
+    }
+
+    private void showHadithChapters(HadithBook book) {
+        exitFullScreen();
+        View view = inflate(R.layout.screen_list);
+        ((TextView) view.findViewById(R.id.list_title)).setText(book.nameAr);
+        view.findViewById(R.id.list_back).setOnClickListener(v -> showHadithBooks());
+        List<Row> rows = new ArrayList<>();
+        JSONObject sections = hadithSectionTitles().optJSONObject(book.id) == null
+                ? null : hadithSectionTitles().optJSONObject(book.id).optJSONObject("sections");
+        if (sections != null) {
+            List<Integer> keys = new ArrayList<>();
+            for (java.util.Iterator<String> it = sections.keys(); it.hasNext(); ) {
+                try {
+                    keys.add(Integer.parseInt(it.next()));
+                } catch (NumberFormatException ignored) {
+                    // an index that is not a number cannot be a section
+                }
+            }
+            Collections.sort(keys);
+            for (int index : keys) {
+                Row row = new Row();
+                row.number = arabic(index);
+                row.title = sections.optString(String.valueOf(index));
+                row.meta = "";
+                row.action = () -> showHadithList(book, index);
+                rows.add(row);
+            }
+        }
+        bindRows(view, rows);
+        setScreen(view);
+        checkNavItem(R.id.nav_hadiths);
+    }
+
+    private void showHadithList(HadithBook book, int section) {
+        exitFullScreen();
+        View view = inflate(R.layout.screen_list);
+        String title = hadithSectionTitle(book.id, section);
+        ((TextView) view.findViewById(R.id.list_title))
+                .setText(title.isEmpty() ? "الكتاب " + arabic(section) : title);
+        view.findViewById(R.id.list_back).setOnClickListener(v -> showHadithChapters(book));
+        List<Row> rows = new ArrayList<>();
+        forEachHadith(book.id, row -> {
+            if (row.optInt(1) != section) {
+                return true;
+            }
+            Row item = new Row();
+            item.number = arabic(row.optInt(0));
+            String text = row.optString(2);
+            item.title = text.length() > 160 ? text.substring(0, 160) + "…" : text;
+            item.meta = row.optString(4);
+            item.action = () -> showHadith(book, row.optInt(0));
+            rows.add(item);
+            return true;
+        });
+        bindRows(view, rows);
+        setScreen(view);
+        checkNavItem(R.id.nav_hadiths);
+    }
+
+    private void showHadith(HadithBook book, int number) {
+        exitFullScreen();
+        View view = inflate(R.layout.screen_hadith);
+        view.findViewById(R.id.hadith_back).setOnClickListener(v -> showHadithChapters(book));
+        TextView title = view.findViewById(R.id.hadith_title);
+        LinearLayout body = view.findViewById(R.id.hadith_body);
+        final JSONArray[] found = new JSONArray[]{null};
+        forEachHadith(book.id, row -> {
+            if (row.optInt(0) == number) {
+                found[0] = row;
+                return false;
+            }
+            return true;
+        });
+        if (found[0] == null) {
+            title.setText(book.nameAr);
+            toast("الحديث غير موجود في الملف المحمّل");
+            setScreen(view);
+            return;
+        }
+        JSONArray row = found[0];
+        final int section = row.optInt(1);
+        String sectionTitle = hadithSectionTitle(book.id, section);
+        title.setText(book.nameAr + " · " + (sectionTitle.isEmpty()
+                ? "الكتاب " + arabic(section) : sectionTitle));
+
+        String grade = row.optString(4);
+        String grader = row.optString(3);
+        TextView gradeView = new TextView(this);
+        gradeView.setText(grade.isEmpty() ? "لم تُذكر درجة لهذا الحديث"
+                : "الدرجة: " + grade + (grader.isEmpty() ? "" : " — " + grader));
+        gradeView.setTextSize(13f);
+        gradeView.setTextColor(resColor(R.color.gold_accent));
+        gradeView.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams gradeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gradeParams.setMargins(0, 0, 0, dp(12));
+        gradeView.setLayoutParams(gradeParams);
+        body.addView(gradeView);
+
+        TextView matn = new TextView(this);
+        matn.setText(row.optString(2));
+        matn.setTextSize(16f);
+        matn.setTextColor(resColor(R.color.cream));
+        matn.setLineSpacing(dp(7), 1f);
+        body.addView(matn);
+
+        TextView meta = new TextView(this);
+        meta.setText("رقم الحديث: " + arabic(number) + " · الكتاب " + arabic(section)
+                + (sectionTitle.isEmpty() ? "" : " (" + sectionTitle + ")"));
+        meta.setTextSize(12f);
+        meta.setTextColor(resColor(R.color.sage));
+        LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        metaParams.setMargins(0, dp(14), 0, dp(16));
+        meta.setLayoutParams(metaParams);
+        body.addView(meta);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        final String shareText = row.optString(2) + "\n\n[" + book.nameAr + " · حديث "
+                + arabic(number) + (grade.isEmpty() ? "" : " · " + grade
+                + (grader.isEmpty() ? "" : " — " + grader)) + "]";
+        TextView copy = new TextView(this);
+        copy.setText("نسخ");
+        copy.setTextSize(13f);
+        copy.setGravity(Gravity.CENTER);
+        copy.setPadding(dp(20), dp(10), dp(20), dp(10));
+        copy.setBackgroundResource(R.drawable.bg_library_button);
+        copy.setTextColor(resColor(R.color.white));
+        copy.setOnClickListener(v -> {
+            ClipboardManager clipboard =
+                    (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("حديث", shareText));
+                toast("نُسخ الحديث");
+            }
+        });
+        actions.addView(copy);
+
+        TextView share = new TextView(this);
+        share.setText("مشاركة");
+        share.setTextSize(13f);
+        share.setGravity(Gravity.CENTER);
+        share.setPadding(dp(20), dp(10), dp(20), dp(10));
+        share.setBackgroundResource(R.drawable.bg_library_button_alt);
+        share.setTextColor(resColor(R.color.green_dark));
+        LinearLayout.LayoutParams shareParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        shareParams.setMargins(dp(10), 0, 0, 0);
+        share.setLayoutParams(shareParams);
+        share.setOnClickListener(v -> {
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("text/plain");
+            intent.putExtra(Intent.EXTRA_TEXT, shareText);
+            startActivity(Intent.createChooser(intent, "مشاركة الحديث"));
+        });
+        actions.addView(share);
+        body.addView(actions);
+
+        setScreen(view);
+        checkNavItem(R.id.nav_hadiths);
+    }
+
+    private void startHadithDownload(HadithBook book) {
+        if (hadithDownload != null) {
+            toast("انتظر انتهاء التحميل الحالي");
+            return;
+        }
+        hadithDownload = new HadithDownload(book);
+        hadithDownload.start();
+        applyHadithRowState(book);
+    }
+
+    /** One request for the whole collection, then it is written out as the local packs. */
+    private class HadithDownload extends Thread {
+
+        final HadithBook book;
+        private volatile boolean cancelled;
+        volatile String progressText = "";
+
+        HadithDownload(HadithBook book) {
+            super("hadith-download");
+            this.book = book;
+        }
+
+        void cancel() {
+            cancelled = true;
+            toast("جارٍ الإلغاء…");
+        }
+
+        @Override
+        public void run() {
+            File dir = hadithDir();
+            if (!dir.exists() && !dir.mkdirs()) {
+                finish(false, "تعذّر إنشاء مجلد التحميل");
+                return;
+            }
+            File target = hadithFile(book.id);
+            File temp = new File(dir, book.id + ".jsonl.gz.part");
+            int written = 0;
+            try {
+                byte[] body = fetchHadithCollection(book.id);
+                JSONObject root = new JSONObject(new String(body, StandardCharsets.UTF_8));
+                JSONArray hadiths = root.optJSONArray("hadiths");
+                int total = hadiths == null ? 0 : hadiths.length();
+                try (Writer writer = new BufferedWriter(new OutputStreamWriter(
+                        new GZIPOutputStream(new FileOutputStream(temp)),
+                        StandardCharsets.UTF_8))) {
+                    for (int i = 0; i < total; i++) {
+                        if (cancelled) {
+                            throw new IOException("cancelled");
+                        }
+                        JSONObject h = hadiths.optJSONObject(i);
+                        if (h == null) {
+                            continue;
+                        }
+                        JSONObject reference = h.optJSONObject("reference");
+                        int number = h.optInt("hadithnumber");
+                        int section = reference == null ? 0 : reference.optInt("book");
+                        String text = h.optString("text");
+                        String grader = "";
+                        String grade = "";
+                        JSONArray grades = h.optJSONArray("grades");
+                        if (grades != null && grades.length() > 0) {
+                            JSONObject first = grades.optJSONObject(0);
+                            if (first != null) {
+                                grader = hadithGraderAr(first.optString("name"));
+                                grade = hadithGradeAr(first.optString("grade"));
+                            }
+                        }
+                        JSONArray line = new JSONArray();
+                        line.put(number);
+                        line.put(section);
+                        line.put(text);
+                        line.put(grader);
+                        line.put(grade);
+                        line.put(normalizeArabic(text));
+                        writer.write(line.toString());
+                        writer.write("\n");
+                        written++;
+                        if (written % 200 == 0) {
+                            progress(written, total);
+                        }
+                    }
+                }
+                if (!temp.renameTo(target)) {
+                    throw new IOException("تعذّر حفظ الملف");
+                }
+                finish(true, null);
+            } catch (Exception e) {
+                temp.delete();
+                Log.d(TAG, "hadith download " + book.id + ": " + e);
+                finish(false, cancelled ? "أُلغي التحميل" : "تعذّر التحميل");
+            }
+        }
+
+        private void progress(int written, int total) {
+            progressText = arabic(written) + " / " + arabic(total);
+            runOnUiThread(() -> {
+                TafsirRow row = hadithRows.get(book.id);
+                if (row == null) {
+                    return;
+                }
+                row.status.setText(progressText);
+                row.progress.setProgress(total <= 0 ? 0 : (int) (100L * written / total));
+            });
+        }
+
+        private void finish(boolean complete, String message) {
+            runOnUiThread(() -> {
+                if (hadithDownload == this) {
+                    hadithDownload = null;
+                }
+                if (complete) {
+                    db.addInstalledHadith(book.id, book.nameAr, hadithFile(book.id).length());
+                    toast("تم تحميل " + book.nameAr);
+                } else if (message != null) {
+                    toast(message);
+                }
+                applyHadithRowState(book);
+            });
+        }
+    }
+
+    private byte[] fetchHadithCollection(String id) throws IOException {
+        String[] urls = {
+                "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-" + id + ".min.json",
+                "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@main/editions/ara-" + id + ".json",
+        };
+        IOException last = null;
+        for (String url : urls) {
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) new URL(url).openConnection();
+                connection.setConnectTimeout(20000);
+                connection.setReadTimeout(60000);
+                connection.setRequestProperty("User-Agent", "Athr/1.0");
+                int code = connection.getResponseCode();
+                if (code != 200) {
+                    throw new IOException("HTTP " + code);
+                }
+                return readAllBytes(connection.getInputStream());
+            } catch (IOException e) {
+                last = e;
+                Log.d(TAG, "hadith fetch " + url + ": " + e.getMessage());
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
+            }
+        }
+        throw last == null ? new IOException("لا مصدر") : last;
+    }
+
+    // --------------------------------------------------------------- search
+
+    private void showSearch() {
+        exitFullScreen();
+        View view = inflate(R.layout.screen_search);
+        view.findViewById(R.id.search_back).setOnClickListener(v -> showHome());
+        EditText field = view.findViewById(R.id.search_field);
+        LinearLayout results = view.findViewById(R.id.search_results);
+        Runnable go = () -> {
+            String query = field.getText().toString();
+            if (query.trim().isEmpty()) {
+                toast("اكتب كلمة للبحث");
+                return;
+            }
+            field.clearFocus();
+            runSearch(query, results);
+        };
+        view.findViewById(R.id.search_go).setOnClickListener(v -> go.run());
+        field.setOnEditorActionListener((v, actionId, event) -> {
+            go.run();
+            return true;
+        });
+        results.removeAllViews();
+        TextView hint = new TextView(this);
+        hint.setText("البحث في القرآن كله، وفي كتب الحديث المحمّلة عندك فقط.");
+        hint.setTextSize(13f);
+        hint.setTextColor(resColor(R.color.sage));
+        results.addView(hint);
+        setScreen(view);
+    }
+
+    private void runSearch(String raw, LinearLayout results) {
+        final String query = normalizeArabic(raw);
+        if (query.isEmpty()) {
+            toast("اكتب حروفا عربية");
+            return;
+        }
+        results.removeAllViews();
+        TextView working = new TextView(this);
+        working.setText("جارٍ البحث…");
+        working.setTextSize(13f);
+        working.setTextColor(resColor(R.color.sage));
+        results.addView(working);
+
+        new Thread(() -> {
+            final List<Object[]> ayahs = db.searchAyahs(query, 30);
+            final List<Object[]> hadiths = new ArrayList<>();
+            int installed = 0;
+            for (HadithBook book : HADITH_BOOKS) {
+                if (!db.installedHadithIds().contains(book.id)) {
+                    continue;
+                }
+                installed++;
+                if (hadiths.size() >= 60) {
+                    continue;
+                }
+                forEachHadith(book.id, row -> {
+                    if (row.optString(5).contains(query)) {
+                        hadiths.add(new Object[]{book.id, row.optInt(0), row.optInt(1),
+                                row.optString(2), row.optString(4)});
+                    }
+                    return hadiths.size() < 60;
+                });
+            }
+            final int books = installed;
+            runOnUiThread(() -> renderSearchResults(results, query, ayahs, hadiths, books));
+        }).start();
+    }
+
+    private void renderSearchResults(LinearLayout results, String query, List<Object[]> ayahs,
+                                     List<Object[]> hadiths, int installedBooks) {
+        results.removeAllViews();
+        addSearchHeading(results, "آيات (" + arabic(ayahs.size()) + ")");
+        if (ayahs.isEmpty()) {
+            addSearchLine(results, "لا آية مطابقة.", false, null);
+        }
+        for (Object[] row : ayahs) {
+            int sura = (Integer) row[0];
+            int ayah = (Integer) row[1];
+            String text = (String) row[2];
+            String snippet = snippet(text, query, 140);
+            addSearchLine(results, db.suraName(sura) + " · " + arabic(ayah) + "\n" + snippet,
+                    true, () -> openAyah(db.ayah(sura, ayah)));
+        }
+        addSearchHeading(results, "أحاديث (" + arabic(hadiths.size()) + ")");
+        if (installedBooks == 0) {
+            addSearchLine(results, "لا كتب حديث محمّلة بعد. حمّلها من «الأحاديث» ليصير البحث فيها.",
+                    false, null);
+        } else if (hadiths.isEmpty()) {
+            addSearchLine(results, "لا حديث مطابق في الكتب المحمّلة.", false, null);
+        }
+        for (Object[] row : hadiths) {
+            HadithBook book = hadithBook((String) row[0]);
+            int number = (Integer) row[1];
+            String text = (String) row[3];
+            String grade = (String) row[4];
+            String snippet = snippet(text, query, 140);
+            String meta = (book == null ? "" : book.nameAr) + " · حديث " + arabic(number)
+                    + (grade.isEmpty() ? "" : " · " + grade);
+            addSearchLine(results, meta + "\n" + snippet, true,
+                    () -> {
+                        if (book != null) {
+                            showHadith(book, number);
+                        }
+                    });
+        }
+    }
+
+    private void addSearchHeading(LinearLayout parent, String text) {
+        TextView heading = new TextView(this);
+        heading.setText(text);
+        heading.setTextSize(14f);
+        heading.setTypeface(null, Typeface.BOLD);
+        heading.setTextColor(resColor(R.color.gold_accent));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(0, dp(6), 0, dp(8));
+        heading.setLayoutParams(params);
+        parent.addView(heading);
+    }
+
+    private void addSearchLine(LinearLayout parent, String text, boolean clickable, Runnable action) {
+        TextView line = new TextView(this);
+        line.setText(text);
+        line.setTextSize(14f);
+        line.setLineSpacing(dp(4), 1f);
+        line.setTextColor(resColor(clickable ? R.color.cream : R.color.sage));
+        if (clickable) {
+            line.setBackgroundColor(resColor(R.color.card));
+            line.setPadding(dp(12), dp(12), dp(12), dp(12));
+            line.setOnClickListener(v -> action.run());
+        }
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(0, 0, 0, dp(8));
+        line.setLayoutParams(params);
+        parent.addView(line);
+    }
+
+    /** A window of the text around the match, so the result shows why it matched. */
+    private static String snippet(String text, String query, int span) {
+        String norm = normalizeArabic(text);
+        int at = norm.indexOf(query);
+        if (at < 0) {
+            return text.length() > span ? text.substring(0, span) + "…" : text;
+        }
+        int from = Math.max(0, at - span / 3);
+        int to = Math.min(text.length(), from + span);
+        return (from > 0 ? "…" : "") + text.substring(Math.min(from, text.length()),
+                Math.min(to, text.length())) + (to < text.length() ? "…" : "");
+    }
+
     // -------------------------------------------------------- tafsir library
 
     /** One tafsir the app can fetch after install: what the library lists and shows. */
@@ -1956,6 +2821,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         TextView status;
         TextView action;
         ProgressBar progress;
+        /** The hadith books carry a delete beside the open control; tafsirs do not. */
+        TextView delete;
     }
 
     /**
@@ -2402,6 +3269,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         library.setOnClickListener(v -> showTafsirLibrary());
         content.addView(library);
 
+        addAboutSection(content, "الأحاديث",
+                "الكتب الستة: البخاري، مسلم، أبو داود، الترمذي، النسائي، ابن ماجه. "
+                        + "النصوص من hadith-api (fawazahmed0) بترخيص Unlicense، وتُنزَّل عند "
+                        + "الطلب وتُحفظ داخل التطبيق. الدرجة منسوبة لمن صحّحها كما وردت في "
+                        + "المصدر، وعناوين الكتب من hadith-json (AhmedBaset).");
         addAboutSection(content, "ما لم يُبنَ بعد",
                 "التنقل بالجزء والحزب والصفحة، خريطة صفحات المصحف، الصوت والتزامن مع "
                         + "التلاوة، أسباب النزول، معاني الكلمات، البحث، المواقيت، الإعدادات.");
@@ -3839,6 +4711,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             // heal whatever a previous launch could not seed, before the UI reads anything
             ensureSeeded();
             ensureTafsirInstalled();
+            ensureHadithInstalled();
         }
 
         @Override
@@ -3856,6 +4729,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     + " name_en TEXT NOT NULL, color TEXT NOT NULL, priority INTEGER NOT NULL)");
             database.execSQL("CREATE TABLE tafsir_source (id TEXT PRIMARY KEY, name_ar TEXT NOT NULL,"
                     + " name_en TEXT NOT NULL, author_ar TEXT NOT NULL, sort_order INTEGER NOT NULL)");
+            database.execSQL("CREATE TABLE IF NOT EXISTS hadith_installed (id TEXT PRIMARY KEY,"
+                    + " name_ar TEXT NOT NULL, bytes INTEGER NOT NULL,"
+                    + " installed_at INTEGER NOT NULL)");
             database.execSQL("CREATE TABLE IF NOT EXISTS tafsir_installed (id TEXT PRIMARY KEY,"
                     + " name_ar TEXT NOT NULL, author_ar TEXT NOT NULL, bytes INTEGER NOT NULL,"
                     + " installed_at INTEGER NOT NULL)");
@@ -4450,6 +5326,59 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
          * the existing seed depends on, and this way an install from before this feature
          * gets it without a migration.
          */
+        void ensureHadithInstalled() {
+            getWritableDatabase().execSQL("CREATE TABLE IF NOT EXISTS hadith_installed ("
+                    + "id TEXT PRIMARY KEY, name_ar TEXT NOT NULL, bytes INTEGER NOT NULL,"
+                    + " installed_at INTEGER NOT NULL)");
+        }
+
+        Set<String> installedHadithIds() {
+            Set<String> out = new HashSet<>();
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT id FROM hadith_installed", null)) {
+                while (cursor.moveToNext()) {
+                    out.add(cursor.getString(0));
+                }
+            }
+            return out;
+        }
+
+        void addInstalledHadith(String id, String nameAr, long bytes) {
+            ContentValues values = new ContentValues();
+            values.put("id", id);
+            values.put("name_ar", nameAr);
+            values.put("bytes", bytes);
+            values.put("installed_at", System.currentTimeMillis());
+            getWritableDatabase().insertWithOnConflict("hadith_installed", null, values,
+                    SQLiteDatabase.CONFLICT_REPLACE);
+        }
+
+        void removeInstalledHadith(String id) {
+            getWritableDatabase().delete("hadith_installed", "id = ?", new String[]{id});
+        }
+
+        /**
+         * Ayahs whose text matches a normalised query. The Quran is small enough that the
+         * scan is done here rather than in a stored column: 6236 rows, normalised as they are
+         * read, so the ayah table keeps the Uthmani text untouched.
+         */
+        List<Object[]> searchAyahs(String normalized, int limit) {
+            List<Object[]> out = new ArrayList<>();
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT sura, ayah, text FROM ayah", null)) {
+                while (cursor.moveToNext()) {
+                    String text = cursor.getString(2);
+                    if (text != null && normalizeArabic(text).contains(normalized)) {
+                        out.add(new Object[]{cursor.getInt(0), cursor.getInt(1), text});
+                        if (out.size() >= limit) {
+                            break;
+                        }
+                    }
+                }
+            }
+            return out;
+        }
+
         void ensureTafsirInstalled() {
             getWritableDatabase().execSQL("CREATE TABLE IF NOT EXISTS tafsir_installed ("
                     + "id TEXT PRIMARY KEY, name_ar TEXT NOT NULL, author_ar TEXT NOT NULL,"

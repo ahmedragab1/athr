@@ -13,6 +13,10 @@
         android:icon="@drawable/ic_audio"
         android:title="الصوت" />
     <item
+        android:id="@+id/nav_hadiths"
+        android:icon="@drawable/ic_scroll"
+        android:title="الأحاديث" />
+    <item
         android:id="@+id/nav_bookmarks"
         android:icon="@drawable/ic_bookmark"
         android:title="العلامات" />
