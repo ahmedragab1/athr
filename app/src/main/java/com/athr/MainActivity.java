@@ -30,6 +30,7 @@ import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.os.Bundle;
+import android.text.Spannable;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.StaticLayout;
@@ -161,6 +162,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private View recitationFooter;
     private PopupWindow playerPill;
     private PageAdapter readerAdapter;
+    /** The memorisation mode and its two controls. */
+    private final Tasmee3 tasmee3 = new Tasmee3();
+    private View tasmee3Bar;
+    private TextView tasmee3ToggleLabel;
     /** The reader's pager, and a refresh waiting for it to be idle. */
     private RecyclerView readerList;
     private boolean readerRefreshPending;
@@ -389,6 +394,128 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         Log.d(TAG, "RIB refresh notify index=" + index + " page=" + (index + 1));
     }
 
+    // ------------------------------------------------------------ memorisation
+
+    private void toggleTasmee3() {
+        tasmee3.on = !tasmee3.on;
+        if (tasmee3.on) {
+            Ayah start = db == null ? null : db.firstAyahOnPage(currentPage);
+            tasmee3.sura = start == null ? 0 : start.sura;
+            tasmee3.ayah = start == null ? 0 : start.ayah;
+            tasmee3.clear();
+        }
+        Log.d(TAG, "TSM " + (tasmee3.on ? "on" : "off") + " sura=" + tasmee3.sura
+                + " from=" + tasmee3.ayah + " page=" + currentPage);
+        applyTasmee3Chrome();
+        refreshReaderPage();
+    }
+
+    private void applyTasmee3Chrome() {
+        if (tasmee3Bar != null) {
+            tasmee3Bar.setVisibility(tasmee3.on ? View.VISIBLE : View.GONE);
+        }
+        if (tasmee3ToggleLabel != null) {
+            tasmee3ToggleLabel.setText(tasmee3.on ? "إنهاء التسميع" : "تسميع");
+        }
+    }
+
+    private void tasmee3Reset() {
+        if (!tasmee3.on) {
+            return;
+        }
+        tasmee3.clear();
+        Ayah start = db == null ? null : db.firstAyahOnPage(currentPage);
+        tasmee3.ayah = start == null ? 0 : start.ayah;
+        Log.d(TAG, "TSM reset from=" + tasmee3.ayah + " page=" + currentPage);
+        refreshReaderPage();
+    }
+
+    private void tasmee3NextAyah() {
+        Ayah cursor = tasmee3Cursor();
+        if (cursor == null) {
+            return;
+        }
+        int words = wordCount(cursor.text);
+        tasmee3.show(cursor.sura, cursor.ayah, words);
+        Log.d(TAG, "TSM ayah " + cursor.sura + ":" + cursor.ayah + " revealed, words=" + words);
+        advanceTasmee3(cursor);
+    }
+
+    private void tasmee3NextWord() {
+        Ayah cursor = tasmee3Cursor();
+        if (cursor == null) {
+            return;
+        }
+        int words = wordCount(cursor.text);
+        int shown = tasmee3.shown(cursor.sura, cursor.ayah);
+        if (shown >= words) {
+            advanceTasmee3(cursor);
+            return;
+        }
+        tasmee3.show(cursor.sura, cursor.ayah, shown + 1);
+        Log.d(TAG, "TSM word " + cursor.sura + ":" + cursor.ayah + " " + (shown + 1) + "/" + words);
+        if (shown + 1 >= words) {
+            advanceTasmee3(cursor);
+        } else {
+            refreshReaderPage();
+        }
+    }
+
+    /** The ayah the mode is working on: the first one that still has a hidden word. */
+    private Ayah tasmee3Cursor() {
+        if (!tasmee3.on || db == null || tasmee3.sura == 0) {
+            return null;
+        }
+        Ayah cursor = db.ayah(tasmee3.sura, tasmee3.ayah);
+        if (cursor == null) {
+            tasmee3Finished();
+        }
+        return cursor;
+    }
+
+    private void advanceTasmee3(Ayah revealed) {
+        Sura info = db.sura(tasmee3.sura);
+        int last = info == null ? revealed.ayah : info.ayahCount;
+        if (revealed.ayah >= last) {
+            tasmee3Finished();
+            refreshReaderPage();
+            return;
+        }
+        tasmee3.ayah = revealed.ayah + 1;
+        Ayah next = db.ayah(tasmee3.sura, tasmee3.ayah);
+        if (next != null && next.page != currentPage) {
+            scrollReaderTo(next.page);
+        } else {
+            refreshReaderPage();
+        }
+    }
+
+    private void tasmee3Finished() {
+        toast("انتهت السورة");
+        Log.d(TAG, "TSM finished sura=" + tasmee3.sura);
+    }
+
+    private void scrollReaderTo(int page) {
+        if (readerList == null || !(readerList.getLayoutManager() instanceof LinearLayoutManager)) {
+            return;
+        }
+        ((LinearLayoutManager) readerList.getLayoutManager())
+                .scrollToPositionWithOffset(Math.max(0, page - 1), 0);
+        currentPage = page;
+        Log.d(TAG, "TSM scroll page=" + page);
+    }
+
+    private static int wordCount(String text) {
+        if (text == null) {
+            return 0;
+        }
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) {
+            return 0;
+        }
+        return trimmed.split("\\s+").length;
+    }
+
     private void checkNavItem(int id) {
         bottomNav.getMenu().findItem(id).setChecked(true);
     }
@@ -570,13 +697,39 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         final LinearLayoutManager manager =
                 new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false);
         list.setLayoutManager(manager);
-        PageAdapter adapter = new PageAdapter(db, tajweedColors, quranTypeface, this, list);
+        PageAdapter adapter = new PageAdapter(db, tajweedColors, quranTypeface, this, list, tasmee3);
         list.setAdapter(adapter);
         readerAdapter = adapter;
         adapter.restorePlaying(playingSura, playingAyah);
 
         // the pill lives in the activity now; only the reader's own footer is read here
         recitationFooter = view.findViewById(R.id.reader_bottom);
+        // memorisation: a toggle in the page header's empty centre, and the reveal bar
+        View tasmeeToggle = view.findViewById(R.id.tasmee3_toggle);
+        tasmee3Bar = view.findViewById(R.id.tasmee3_bar);
+        tasmee3ToggleLabel = view.findViewById(R.id.tasmee3_toggle_label);
+        tasmeeToggle.setOnClickListener(v -> toggleTasmee3());
+        // the pill belongs to the page's own header row (juz on one side, sura on the other,
+        // nothing in between), which starts below the reader's chrome header and its 14dp
+        // padding, so it is placed against that header's measured height rather than guessed
+        final View chromeHeader = view.findViewById(R.id.reader_header);
+        final View pill = tasmeeToggle;
+        pill.post(() -> {
+            if (chromeHeader == null || !(pill.getLayoutParams()
+                    instanceof FrameLayout.LayoutParams)) {
+                return;
+            }
+            int top = chromeHeader.getHeight()
+                    + Math.round(9 * getResources().getDisplayMetrics().density);
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) pill.getLayoutParams();
+            lp.topMargin = top;
+            pill.setLayoutParams(lp);
+            Log.d(TAG, "TSM toggle header=" + chromeHeader.getHeight() + " top=" + top);
+        });
+        view.findViewById(R.id.tasmee3_next_ayah).setOnClickListener(v -> tasmee3NextAyah());
+        view.findViewById(R.id.tasmee3_next_word).setOnClickListener(v -> tasmee3NextWord());
+        view.findViewById(R.id.tasmee3_reset).setOnClickListener(v -> tasmee3Reset());
+        applyTasmee3Chrome();
         Log.d(TAG, "reader screen=" + System.identityHashCode(view)
                 + " adapter=" + System.identityHashCode(adapter)
                 + " list=" + System.identityHashCode(list)
@@ -1576,6 +1729,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         if (recitationFooter != null && recitationFooter.getVisibility() == View.VISIBLE) {
             offset += recitationFooter.getHeight();
         }
+        // the memorisation bar owns the strip above the footer while it is on: the pill sits
+        // above it rather than on it
+        if (tasmee3.on) {
+            offset += Math.max(tasmee3Bar == null ? 0 : tasmee3Bar.getHeight(),
+                    Math.round(54 * density));
+        }
         showPlayerPill(offset);
         Log.d(TAG, "pill shown: sura=" + playingSura + " ayah=" + playingAyah + " margin=" + offset
                 + " reciter=" + chosenReciter);
@@ -2029,6 +2188,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         private final Map<Integer, Integer> colors;
         private final Typeface typeface;
         private final PageActions actions;
+        private final Tasmee3 tasmee3;
         /** ayah text split into words, keyed "sura:ayah"; the count the data uses. */
         private final Map<String, String[]> ayahWordCache = new HashMap<>();
 
@@ -2076,11 +2236,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
 
         PageAdapter(DbHelper db, Map<Integer, Integer> colors, Typeface typeface,
-                    PageActions actions, RecyclerView list) {
+                    PageActions actions, RecyclerView list, Tasmee3 tasmee3) {
             this.db = db;
             this.colors = colors;
             this.typeface = typeface;
             this.actions = actions;
+            this.tasmee3 = tasmee3;
         }
 
         @NonNull
@@ -2094,7 +2255,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         @Override
         public void onBindViewHolder(@NonNull VH holder, int position) {
             holder.bind(db.page(position + 1), colors, typeface, actions, db, ayahWordCache,
-                    playingSura, playingAyah);
+                    playingSura, playingAyah, tasmee3);
         }
 
         @Override
@@ -2125,7 +2286,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
             void bind(PageData data, Map<Integer, Integer> colors, Typeface typeface,
                       PageActions actions, DbHelper db, Map<String, String[]> wordCache,
-                      int playingSura, int playingAyah) {
+                      int playingSura, int playingAyah, Tasmee3 tasmee3) {
                 if (data == null) {
                     return;
                 }
@@ -2163,6 +2324,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
                 int ribbonColor = androidx.core.content.res.ResourcesCompat.getColor(
                         context.getResources(), R.color.bookmark_ribbon, null);
+                int maskColor = androidx.core.content.res.ResourcesCompat.getColor(
+                        context.getResources(), R.color.ink, null);
                 final Map<Integer, Set<Integer>> bookmarkedBySura = new HashMap<>();
                 Log.d(TAG, "RIB page=" + data.page + " rows=" + slots.length());
                 lines.removeAllViews();
@@ -2184,10 +2347,15 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                                 androidx.core.content.res.ResourcesCompat.getColor(
                                         context.getResources(), R.color.green_soft, null),
                                 bookmarkedBySura, ribbonColor);
+                        int masked = tasmee3 != null && tasmee3.on
+                                ? maskHiddenWords(line, tasmee3, maskColor) : 0;
                         row.setTypeface(typeface);
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                         row.setText(line.text);
                         row.setTag(line);
+                        if (masked > 0) {
+                            Log.d(TAG, "TSM mask page=" + data.page + " words=" + masked);
+                        }
                         // what the row actually carries, read back from the row itself, on
                         // every row and whether or not a ribbon was asked for
                         CharSequence set = row.getText();
@@ -2412,6 +2580,66 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 paint.setStyle(Paint.Style.FILL_AND_STROKE);
                 paint.setStrokeJoin(Paint.Join.ROUND);
                 paint.setStrokeWidth(Math.max(0f, strokePx));
+            }
+
+            /**
+             * Draws the hidden words of a line as one continuous rule, the way a printed
+             * mushaf rules out a line to be recited from memory: consecutive hidden words of
+             * the same ayah share a single span, so the space between them is ruled too. The
+             * rule stops at the ayah's medallion, which keeps its own span, and a revealed
+             * word breaks it. The span keeps the advance of the words it covers, so the line
+             * does not reflow.
+             */
+            static int maskHiddenWords(Line line, Tasmee3 tasmee3, int color) {
+                if (line == null || tasmee3 == null || line.words == null
+                        || !(line.text instanceof Spannable)) {
+                    return 0;
+                }
+                Spannable spannable = (Spannable) line.text;
+                int length = spannable.length();
+                int masked = 0;
+                int runStart = -1;
+                int runEnd = -1;
+                int runSura = 0;
+                int runAyah = 0;
+                for (int[] word : line.words) {
+                    if (word == null || word.length < 5) {
+                        continue;
+                    }
+                    if (!tasmee3.hidden(word[2], word[3], word[4])) {
+                        if (runStart >= 0) {
+                            applyMask(spannable, runStart, runEnd, color, length);
+                            runStart = -1;
+                        }
+                        continue;
+                    }
+                    masked++;
+                    if (runStart >= 0 && runSura == word[2] && runAyah == word[3]) {
+                        runEnd = word[1] + 1;
+                    } else {
+                        if (runStart >= 0) {
+                            applyMask(spannable, runStart, runEnd, color, length);
+                        }
+                        runStart = word[0];
+                        runEnd = word[1] + 1;
+                        runSura = word[2];
+                        runAyah = word[3];
+                    }
+                }
+                if (runStart >= 0) {
+                    applyMask(spannable, runStart, runEnd, color, length);
+                }
+                return masked;
+            }
+
+            private static void applyMask(Spannable spannable, int start, int end, int color,
+                                          int length) {
+                int from = Math.max(0, Math.min(start, length));
+                int to = Math.max(from, Math.min(end, length));
+                if (to <= from) {
+                    return;
+                }
+                spannable.setSpan(new MaskSpan(color), from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
 
             /** The text lines carry their ayah ranges; headers and the basmala do not. */
@@ -2878,6 +3106,67 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             fill.setStyle(Paint.Style.FILL);
             fill.setColor(color);
             canvas.drawPath(path, fill);
+        }
+    }
+
+    /**
+     * The memorisation mode. Only the surah it was started on is masked, and a word is
+     * hidden until the reveal cursor has passed it: revealed counts how many words of that
+     * ayah are already shown, so revealing one word is a single increment.
+     */
+    static class Tasmee3 {
+        boolean on;
+        int sura;
+        int ayah;
+        final Map<Integer, Integer> revealed = new HashMap<>();
+
+        void clear() {
+            revealed.clear();
+        }
+
+        int shown(int sura, int ayah) {
+            Integer count = revealed.get(sura * 1000 + ayah);
+            return count == null ? 0 : count;
+        }
+
+        void show(int sura, int ayah, int words) {
+            revealed.put(sura * 1000 + ayah, words);
+        }
+
+        /** wordIndex is 1-based, as buildWordSpans numbers the words of an ayah. */
+        boolean hidden(int sura, int ayah, int wordIndex) {
+            return on && sura == this.sura && wordIndex > shown(sura, ayah);
+        }
+    }
+
+    /**
+     * One hidden word. It keeps the word's own advance, so the line does not reflow when a
+     * word is revealed, and draws a thin dash across that advance instead of the letters.
+     */
+    static class MaskSpan extends ReplacementSpan {
+
+        private final int color;
+
+        MaskSpan(int color) {
+            this.color = color;
+        }
+
+        @Override
+        public int getSize(@NonNull Paint paint, CharSequence text, int start, int end,
+                           Paint.FontMetricsInt metrics) {
+            return Math.round(paint.measureText(text, start, end));
+        }
+
+        @Override
+        public void draw(@NonNull Canvas canvas, CharSequence text, int start, int end,
+                         float x, int top, int y, int bottom, @NonNull Paint paint) {
+            float width = paint.measureText(text, start, end);
+            Paint dash = new Paint(Paint.ANTI_ALIAS_FLAG);
+            dash.setColor(color);
+            dash.setStrokeWidth(Math.max(1.5f, paint.getTextSize() * 0.05f));
+            dash.setStrokeCap(Paint.Cap.ROUND);
+            float middle = (top + bottom) / 2f;
+            canvas.drawLine(x, middle, x + width, middle, dash);
         }
     }
 
@@ -3717,6 +4006,18 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             values.put("updated_at", System.currentTimeMillis());
             getWritableDatabase().insertWithOnConflict("reading_state", null, values,
                     SQLiteDatabase.CONFLICT_REPLACE);
+        }
+
+        /** The first ayah printed on a page: where the memorisation mode starts. */
+        Ayah firstAyahOnPage(int page) {
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT sura, ayah FROM ayah WHERE page = ? ORDER BY sura, ayah LIMIT 1",
+                    new String[]{String.valueOf(page)})) {
+                if (cursor.moveToNext()) {
+                    return ayah(cursor.getInt(0), cursor.getInt(1));
+                }
+            }
+            return null;
         }
 
         /**

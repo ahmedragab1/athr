@@ -115,4 +115,79 @@
 
 </LinearLayout>
 
+    <!-- The memorisation controls: a small toggle at the top centre, where the page's own
+         header has nothing between the juz label and the surah name, and the reveal bar
+         above the page's footer while the mode is on. -->
+    <LinearLayout
+        android:id="@+id/tasmee3_toggle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="3dp"
+        android:background="@drawable/bg_tasmee3_toggle"
+        android:gravity="center"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:paddingTop="3dp"
+        android:paddingBottom="3dp">
+
+        <TextView
+            android:id="@+id/tasmee3_toggle_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="تسميع"
+            android:textColor="@color/green_dark"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/tasmee3_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="38dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tasmee3_next_ayah"
+            android:layout_width="0dp"
+            android:layout_height="46dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_tasmee3_primary"
+            android:drawableEnd="@drawable/ic_tasmee3_arrow_light"
+            android:drawablePadding="6dp"
+            android:gravity="center"
+            android:text="عرض الآية التالية"
+            android:textColor="@color/white"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/tasmee3_next_word"
+            android:layout_width="0dp"
+            android:layout_height="46dp"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_tasmee3_secondary"
+            android:drawableEnd="@drawable/ic_tasmee3_arrow_dark"
+            android:drawablePadding="6dp"
+            android:gravity="center"
+            android:text="الكلمة التالية"
+            android:textColor="@color/green_dark"
+            android:textSize="14sp" />
+
+        <ImageView
+            android:id="@+id/tasmee3_reset"
+            android:layout_width="52dp"
+            android:layout_height="52dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_tasmee3_reset"
+            android:contentDescription="إعادة"
+            android:padding="13dp"
+            android:src="@drawable/ic_tasmee3_reset" />
+    </LinearLayout>
+
 </FrameLayout>
