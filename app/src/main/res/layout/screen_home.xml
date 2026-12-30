@@ -179,6 +179,59 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <!-- حديث اليوم. Dark, unlike the ayah card above: a hadith carries no tajweed
+             colours, so nothing here has to be printed on paper. The card hides itself
+             when the encyclopedia is not installed, so it is never an empty card. -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/hadith_card"
+            style="@style/Athr.Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginTop="14dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="حديث اليوم"
+                    android:textColor="@color/gold_accent"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/hadith_text"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:lineSpacingExtra="8dp"
+                    android:textColor="@color/cream"
+                    android:textSize="17sp" />
+
+                <TextView
+                    android:id="@+id/hadith_ref"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textColor="@color/sage"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/hadith_open"
+                    style="@style/Athr.Link"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="الشرح ›" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

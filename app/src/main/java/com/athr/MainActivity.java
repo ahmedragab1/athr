@@ -98,6 +98,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /**
  * The whole app: home, sura list, reader, tafsir sheet, bookmarks, about.
@@ -196,7 +198,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private TafsirDownload tafsirDownload;
     /** The same, for the hadith books. */
     private final Map<String, TafsirRow> hadithRows = new HashMap<>();
-    private HadithDownload hadithDownload;
+    private CollectionDownload hadithDownload;
+    /** The hadith of the day, and the day it was picked for, so it is read once a day. */
+    private JSONArray hadithOfDay;
+    private int hadithOfDayKey = -1;
     private final Map<String, Map<Integer, String>> tafsirCache =
             new LinkedHashMap<String, Map<Integer, String>>(8, 0.75f, true) {
                 @Override
@@ -592,6 +597,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         });
 
         view.findViewById(R.id.about_link).setOnClickListener(v -> showAbout());
+        bindHadithOfDay(view);
 
         GridLayout grid = view.findViewById(R.id.tiles_grid);
         addTile(grid, R.drawable.ic_book, "المصحف", () -> showSuraList());
@@ -606,6 +612,81 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         addTile(grid, R.drawable.ic_settings, "الإعدادات", () -> comingSoon("الإعدادات"));
 
         setScreen(view);
+    }
+
+    /**
+     * The hadith of the day: one of the encyclopedia's installed entries, the same one all
+     * day and a different one the next day. It comes from the encyclopedia and not from the
+     * six books because it carries its explanation with it. With nothing installed the card
+     * stays hidden rather than showing an empty card.
+     */
+    private void bindHadithOfDay(View home) {
+        final View card = home.findViewById(R.id.hadith_card);
+        card.setVisibility(View.GONE);
+        if (!db.installedHadithIds().contains(ENCYCLOPEDIA_ID)) {
+            return;
+        }
+        final Calendar now = Calendar.getInstance();
+        final int dayKey = now.get(Calendar.YEAR) * 366 + now.get(Calendar.DAY_OF_YEAR);
+        if (hadithOfDay != null && hadithOfDayKey == dayKey) {
+            fillHadithOfDay(card, hadithOfDay);
+            return;
+        }
+        new Thread(() -> {
+            final int[] count = new int[]{0};
+            forEachHadith(ENCYCLOPEDIA_ID, row -> {
+                count[0]++;
+                return true;
+            });
+            if (count[0] == 0) {
+                Log.d(TAG, "hadith of the day: encyclopedia pack has no rows");
+                return;
+            }
+            final int pick = (dayKey * 53) % count[0];
+            final JSONArray[] found = new JSONArray[]{null};
+            final int[] index = new int[]{0};
+            forEachHadith(ENCYCLOPEDIA_ID, row -> {
+                if (index[0]++ == pick) {
+                    found[0] = row;
+                    return false;
+                }
+                return true;
+            });
+            final JSONArray row = found[0];
+            if (row == null) {
+                return;
+            }
+            Log.d(TAG, "hadith of the day " + row.optInt(0) + " of " + count[0]);
+            runOnUiThread(() -> {
+                hadithOfDay = row;
+                hadithOfDayKey = dayKey;
+                fillHadithOfDay(card, row);
+            });
+        }).start();
+    }
+
+    private void fillHadithOfDay(View card, JSONArray row) {
+        final int number = row.optInt(0);
+        TextView text = card.findViewById(R.id.hadith_text);
+        String matn = row.optString(2);
+        text.setText(matn.length() > 240 ? matn.substring(0, 240) + "…" : matn);
+        String grade = row.optString(4);
+        String attribution = row.optString(3);
+        TextView ref = card.findViewById(R.id.hadith_ref);
+        ref.setText("الموسوعة الحديثية" + (grade.isEmpty() ? "" : " · " + grade)
+                + (attribution.isEmpty() ? "" : " · " + attribution));
+        card.setOnClickListener(v -> openEncyclopediaHadith(number));
+        card.findViewById(R.id.hadith_open).setOnClickListener(
+                v -> openEncyclopediaHadith(number));
+        card.setVisibility(View.VISIBLE);
+    }
+
+    private void openEncyclopediaHadith(int number) {
+        HadithBook book = hadithBook(ENCYCLOPEDIA_ID);
+        if (book == null) {
+            return;
+        }
+        showHadith(book, number);
     }
 
     private void addTile(GridLayout grid, int icon, String label, Runnable action) {
@@ -1943,6 +2024,15 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
     // ---------------------------------------------------------------- hadith
 
+    /** Where a collection's pack comes from. */
+    static final int SOURCE_HADITH_API = 0;
+    static final int SOURCE_HADEETHENC = 1;
+
+    /** The encyclopedia of explanations, which is also where حديث اليوم comes from. */
+    static final String ENCYCLOPEDIA_ID = "hadeethenc";
+
+    static final String ENCYCLOPEDIA_URL = "https://hadeethenc.com/downloads/sqlite/ar.sqlite.zip";
+
     /** One of the collections the library offers for download. */
     static class HadithBook {
         final String id;
@@ -1951,27 +2041,40 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         final long bytes;
         /**
          * Whether the collection is divided into kitabs. The six books are; the three
-         * forty-collection sets are one block of hadiths with no chapter level, so they
-         * open straight to their hadiths in order instead of to a list of chapters.
+         * forty-collection sets and the encyclopedia are one block of hadiths with no
+         * chapter level, so they open straight to their hadiths in order instead of to a
+         * list of chapters.
          */
         final boolean sections;
+        final int source;
+        /** The label the library groups this collection under. */
+        final String group;
 
         HadithBook(String id, String nameAr, String authorAr, long bytes) {
-            this(id, nameAr, authorAr, bytes, true);
+            this(id, nameAr, authorAr, bytes, true, SOURCE_HADITH_API, "الكتب الستة");
         }
 
-        HadithBook(String id, String nameAr, String authorAr, long bytes, boolean sections) {
+        HadithBook(String id, String nameAr, String authorAr, long bytes, boolean sections,
+                   String group) {
+            this(id, nameAr, authorAr, bytes, sections, SOURCE_HADITH_API, group);
+        }
+
+        HadithBook(String id, String nameAr, String authorAr, long bytes, boolean sections,
+                   int source, String group) {
             this.id = id;
             this.nameAr = nameAr;
             this.authorAr = authorAr;
             this.bytes = bytes;
             this.sections = sections;
+            this.source = source;
+            this.group = group;
         }
     }
 
     /**
      * The collections the library offers: the six books he chose, then the three
-     * forty-collection sets. The sizes are the real size of the file the app downloads.
+     * forty-collection sets, then the encyclopedia of explanations. The sizes are the real
+     * size of what the app downloads for each one.
      */
     static final HadithBook[] HADITH_BOOKS = {
             new HadithBook("bukhari", "صحيح البخاري", "الإمام البخاري (ت ٢٥٦هـ)", 9409647L),
@@ -1981,10 +2084,14 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             new HadithBook("nasai", "سنن النسائي", "النسائي (ت ٣٠٣هـ)", 6447219L),
             new HadithBook("ibnmajah", "سنن ابن ماجه", "ابن ماجه القزويني (ت ٢٧٣هـ)", 4971752L),
             new HadithBook("nawawi", "الأربعون النووية", "الإمام النووي (ت ٦٧٦هـ)",
-                    47261L, false),
-            new HadithBook("qudsi", "الأربعون القدسية", "جمعها المحدّثون", 53273L, false),
+                    47261L, false, "الأربعينات"),
+            new HadithBook("qudsi", "الأربعون القدسية", "جمعها المحدّثون", 53273L, false,
+                    "الأربعينات"),
             new HadithBook("dehlawi", "الأربعون للشاه ولي الله الدهلوي",
-                    "الشاه ولي الله الدهلوي (ت ١١٧٦هـ)", 7183L, false),
+                    "الشاه ولي الله الدهلوي (ت ١١٧٦هـ)", 7183L, false, "الأربعينات"),
+            new HadithBook(ENCYCLOPEDIA_ID, "الموسوعة الحديثية",
+                    "hadeethenc.com · شرح وفوائد لكل حديث", 4289107L, false,
+                    SOURCE_HADEETHENC, "بالشرح والفوائد"),
     };
 
     /** The map of the six books' section titles, read from the bundled asset once. */
@@ -2194,21 +2301,18 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         view.findViewById(R.id.hadith_books_search).setOnClickListener(v -> showSearch());
         LinearLayout content = view.findViewById(R.id.hadith_books_content);
         hadithRows.clear();
-        boolean booksLabel = false;
-        boolean fortiesLabel = false;
+        String lastGroup = "";
         for (HadithBook book : HADITH_BOOKS) {
-            if (book.sections && !booksLabel) {
-                content.addView(libraryGroupLabel("الكتب الستة"));
-                booksLabel = true;
-            } else if (!book.sections && !fortiesLabel) {
-                content.addView(libraryGroupLabel("الأربعينات"));
-                fortiesLabel = true;
+            if (!book.group.equals(lastGroup)) {
+                content.addView(libraryGroupLabel(book.group));
+                lastGroup = book.group;
             }
             content.addView(hadithBookRow(book));
         }
         TextView note = new TextView(this);
-        note.setText("الكتب تُنزَّل من hadith-api (fawazahmed0) بترخيص Unlicense، وتُحفظ داخل "
-                + "التطبيق فتعمل بعد ذلك بلا إنترنت. والدرجات منسوبة لمن صحّحها.");
+        note.setText("الكتب تُنزَّل من hadith-api (fawazahmed0) بترخيص Unlicense، وشرح "
+                + "الأحاديث من hadeethenc.com (الموسوعة الحديثية)، وتُحفظ داخل التطبيق "
+                + "فتعمل بعد ذلك بلا إنترنت. والدرجة منسوبة لمن صحّحها.");
         note.setTextSize(11f);
         note.setTextColor(resColor(R.color.sage_dim));
         note.setLineSpacing(dp(3), 1f);
@@ -2233,6 +2337,20 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         params.setMargins(0, dp(6), 0, dp(8));
         label.setLayoutParams(params);
         return label;
+    }
+
+    /** A gold heading inside the hadith screen, over الشرح or الفوائد. */
+    private TextView hadithHeading(String text) {
+        TextView heading = new TextView(this);
+        heading.setText(text);
+        heading.setTextSize(13f);
+        heading.setTypeface(null, Typeface.BOLD);
+        heading.setTextColor(resColor(R.color.gold_accent));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(0, dp(16), 0, dp(8));
+        heading.setLayoutParams(params);
+        return heading;
     }
 
     private View hadithBookRow(HadithBook book) {
@@ -2431,11 +2549,17 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 return true;
             }
             Row item = new Row();
-            item.number = arabic(row.optInt(0));
+            final int hadithNumber = row.optInt(0);
+            item.number = arabic(hadithNumber);
             String text = row.optString(2);
-            item.title = text.length() > 160 ? text.substring(0, 160) + "…" : text;
+            String heading = row.optString(8);
+            item.title = heading.isEmpty()
+                    ? (text.length() > 160 ? text.substring(0, 160) + "…" : text)
+                    : heading;
             item.meta = row.optString(4);
-            item.action = () -> showHadith(book, row.optInt(0));
+            // Only the number is captured, not the row: a flat collection lists thousands
+            // of hadiths, and holding every parsed row would keep the whole pack in memory.
+            item.action = () -> showHadith(book, hadithNumber);
             rows.add(item);
             return true;
         });
@@ -2483,6 +2607,20 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
         String grade = row.optString(4);
         String grader = row.optString(3);
+        String heading = row.optString(8);
+        if (!heading.isEmpty()) {
+            TextView headingView = new TextView(this);
+            headingView.setText(heading);
+            headingView.setTextSize(15f);
+            headingView.setTypeface(null, Typeface.BOLD);
+            headingView.setTextColor(resColor(R.color.gold_bright));
+            headingView.setLineSpacing(dp(4), 1f);
+            LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            headingParams.setMargins(0, 0, 0, dp(12));
+            headingView.setLayoutParams(headingParams);
+            body.addView(headingView);
+        }
         TextView gradeView = new TextView(this);
         gradeView.setText(grade.isEmpty() ? "لم تُذكر درجة لهذا الحديث"
                 : "الدرجة: " + grade + (grader.isEmpty() ? "" : " — " + grader));
@@ -2502,10 +2640,44 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         matn.setLineSpacing(dp(7), 1f);
         body.addView(matn);
 
+        // The explanation and the benefits travel in the pack with the matn, so a
+        // collection that carries them shows them here in the order they are read.
+        String explanation = row.optString(6);
+        if (!explanation.isEmpty()) {
+            body.addView(hadithHeading("الشرح"));
+            TextView sharh = new TextView(this);
+            sharh.setText(explanation);
+            sharh.setTextSize(15f);
+            sharh.setTextColor(resColor(R.color.cream));
+            sharh.setLineSpacing(dp(6), 1f);
+            body.addView(sharh);
+        }
+        String hints = row.optString(7);
+        if (!hints.isEmpty()) {
+            body.addView(hadithHeading("الفوائد"));
+            for (String hint : hints.split("\n")) {
+                if (hint.trim().isEmpty()) {
+                    continue;
+                }
+                TextView benefit = new TextView(this);
+                benefit.setText("• " + hint.trim());
+                benefit.setTextSize(14f);
+                benefit.setTextColor(resColor(R.color.sage));
+                benefit.setLineSpacing(dp(5), 1f);
+                LinearLayout.LayoutParams benefitParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                benefitParams.setMargins(0, 0, 0, dp(6));
+                benefit.setLayoutParams(benefitParams);
+                body.addView(benefit);
+            }
+        }
+
         TextView meta = new TextView(this);
+        String reference = row.optString(9);
         meta.setText("رقم الحديث: " + arabic(number)
                 + (book.sections ? " · الكتاب " + arabic(section)
-                        + (sectionTitle.isEmpty() ? "" : " (" + sectionTitle + ")") : ""));
+                        + (sectionTitle.isEmpty() ? "" : " (" + sectionTitle + ")") : "")
+                + (reference.isEmpty() ? "" : "\nالمصادر: " + reference));
         meta.setTextSize(12f);
         meta.setTextColor(resColor(R.color.sage));
         LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(
@@ -2516,9 +2688,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        final String shareText = row.optString(2) + "\n\n[" + book.nameAr + " · حديث "
+        final String shareText = row.optString(2)
+                + (explanation.isEmpty() ? "" : "\n\nالشرح:\n" + explanation)
+                + "\n\n[" + book.nameAr + " · حديث "
                 + arabic(number) + (grade.isEmpty() ? "" : " · " + grade
-                + (grader.isEmpty() ? "" : " — " + grader)) + "]";
+                + (grader.isEmpty() ? "" : " — " + grader))
+                + (book.source == SOURCE_HADEETHENC ? " · hadeethenc.com" : "") + "]";
         TextView copy = new TextView(this);
         copy.setText("نسخ");
         copy.setTextSize(13f);
@@ -2565,26 +2740,68 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             toast("انتظر انتهاء التحميل الحالي");
             return;
         }
-        hadithDownload = new HadithDownload(book);
+        hadithDownload = book.source == SOURCE_HADEETHENC
+                ? new EncyclopediaDownload(book) : new HadithDownload(book);
         hadithDownload.start();
         applyHadithRowState(book);
     }
 
-    /** One request for the whole collection, then it is written out as the local packs. */
-    private class HadithDownload extends Thread {
+    /**
+     * A download of one collection in progress, whichever source it comes from: the row
+     * state, the cancel button and the progress line behave the same for all of them.
+     */
+    private abstract class CollectionDownload extends Thread {
 
         final HadithBook book;
-        private volatile boolean cancelled;
-        volatile String progressText = "";
+        volatile boolean cancelled;
+        /** Set before the first byte arrives, so the row never shows an empty status. */
+        volatile String progressText = "جارٍ التحميل…";
 
-        HadithDownload(HadithBook book) {
-            super("hadith-download");
+        CollectionDownload(HadithBook book, String name) {
+            super(name);
             this.book = book;
         }
 
         void cancel() {
             cancelled = true;
             toast("جارٍ الإلغاء…");
+        }
+
+        void progress(int written, int total) {
+            progressText = arabic(written) + " / " + arabic(total);
+            runOnUiThread(() -> {
+                TafsirRow row = hadithRows.get(book.id);
+                if (row == null) {
+                    return;
+                }
+                row.status.setText(progressText);
+                int percent = total <= 0 ? 0 : (int) (100L * written / total);
+                row.progress.setProgress(percent);
+                row.percent.setText(arabic(percent) + "٪");
+            });
+        }
+
+        void finish(boolean complete, String message) {
+            runOnUiThread(() -> {
+                if (hadithDownload == this) {
+                    hadithDownload = null;
+                }
+                if (complete) {
+                    db.addInstalledHadith(book.id, book.nameAr, hadithFile(book.id).length());
+                    toast("تم تحميل " + book.nameAr);
+                } else if (message != null) {
+                    toast(message);
+                }
+                applyHadithRowState(book);
+            });
+        }
+    }
+
+    /** One request for the whole collection, then it is written out as the local pack. */
+    private class HadithDownload extends CollectionDownload {
+
+        HadithDownload(HadithBook book) {
+            super(book, "hadith-download");
         }
 
         @Override
@@ -2653,35 +2870,173 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 finish(false, cancelled ? "أُلغي التحميل" : "تعذّر التحميل");
             }
         }
+    }
 
-        private void progress(int written, int total) {
-            progressText = arabic(written) + " / " + arabic(total);
-            runOnUiThread(() -> {
-                TafsirRow row = hadithRows.get(book.id);
-                if (row == null) {
-                    return;
-                }
-                row.status.setText(progressText);
-                int percent = total <= 0 ? 0 : (int) (100L * written / total);
-                row.progress.setProgress(percent);
-                row.percent.setText(arabic(percent) + "٪");
-            });
+    /**
+     * The encyclopedia publishes its whole Arabic content as one SQLite file inside a zip,
+     * so this is one download of about 4.3 MB rather than thousands of requests. The
+     * database is read once and written out as the same gzipped JSONL pack every other
+     * collection uses, so the list, the reader and the search cannot tell where a pack came
+     * from. Each line also carries what the six books do not: the explanation, the
+     * benefits, the title and the sources.
+     */
+    private class EncyclopediaDownload extends CollectionDownload {
+
+        EncyclopediaDownload(HadithBook book) {
+            super(book, "hadeethenc-download");
         }
 
-        private void finish(boolean complete, String message) {
-            runOnUiThread(() -> {
-                if (hadithDownload == this) {
-                    hadithDownload = null;
+        @Override
+        public void run() {
+            File dir = hadithDir();
+            if (!dir.exists() && !dir.mkdirs()) {
+                finish(false, "تعذّر إنشاء مجلد التحميل");
+                return;
+            }
+            File zip = new File(dir, book.id + ".zip");
+            File database = new File(dir, book.id + ".sqlite");
+            File target = hadithFile(book.id);
+            File temp = new File(dir, book.id + ".jsonl.gz.part");
+            SQLiteDatabase source = null;
+            int written = 0;
+            try {
+                byte[] body = fetchBytes(ENCYCLOPEDIA_URL);
+                Log.d(TAG, "hadeethenc zip " + body.length + " bytes");
+                writeFile(zip, body);
+                unzipSingleFile(zip, database);
+                source = SQLiteDatabase.openDatabase(database.getAbsolutePath(), null,
+                        SQLiteDatabase.OPEN_READONLY);
+                int total = 0;
+                try (Cursor counter = source.rawQuery("SELECT COUNT(*) FROM hadeeths", null)) {
+                    if (counter.moveToFirst()) {
+                        total = counter.getInt(0);
+                    }
                 }
-                if (complete) {
-                    db.addInstalledHadith(book.id, book.nameAr, hadithFile(book.id).length());
-                    toast("تم تحميل " + book.nameAr);
-                } else if (message != null) {
-                    toast(message);
+                Log.d(TAG, "hadeethenc rows " + total);
+                try (Writer writer = new BufferedWriter(new OutputStreamWriter(
+                        new GZIPOutputStream(new FileOutputStream(temp)),
+                        StandardCharsets.UTF_8));
+                     Cursor cursor = source.rawQuery("SELECT id, title, hadeeth, attribution,"
+                             + " grade, explanation, hints, reference FROM hadeeths ORDER BY id",
+                             null)) {
+                    while (cursor.moveToNext()) {
+                        if (cancelled) {
+                            throw new IOException("cancelled");
+                        }
+                        String matn = cursor.isNull(2) ? "" : cursor.getString(2);
+                        JSONArray line = new JSONArray();
+                        line.put(written + 1);
+                        line.put(0);
+                        line.put(matn);
+                        line.put(cursor.isNull(3) ? "" : cursor.getString(3));
+                        line.put(cursor.isNull(4) ? "" : cursor.getString(4));
+                        line.put(normalizeArabic(matn));
+                        line.put(cursor.isNull(5) ? "" : cursor.getString(5));
+                        line.put(hintsText(cursor.isNull(6) ? "" : cursor.getString(6)));
+                        line.put(cursor.isNull(1) ? "" : cursor.getString(1));
+                        line.put(cursor.isNull(7) ? "" : cursor.getString(7));
+                        line.put(cursor.getInt(0));
+                        writer.write(line.toString());
+                        writer.write("\n");
+                        written++;
+                        if (written % 100 == 0) {
+                            progress(written, total);
+                        }
+                    }
                 }
-                applyHadithRowState(book);
-            });
+                if (written == 0) {
+                    throw new IOException("no rows");
+                }
+                if (!temp.renameTo(target)) {
+                    throw new IOException("تعذّر حفظ الملف");
+                }
+                Log.d(TAG, "hadeethenc pack " + target.length() + " bytes, " + written
+                        + " hadiths");
+                finish(true, null);
+            } catch (Exception e) {
+                temp.delete();
+                Log.d(TAG, "hadeethenc download: " + e);
+                finish(false, cancelled ? "أُلغي التحميل" : "تعذّر التحميل");
+            } finally {
+                if (source != null) {
+                    source.close();
+                }
+                zip.delete();
+                database.delete();
+            }
         }
+
+        /** The benefits arrive as a JSON array in one column; they are shown one a line. */
+        private String hintsText(String raw) {
+            if (raw == null || raw.isEmpty()) {
+                return "";
+            }
+            try {
+                JSONArray array = new JSONArray(raw);
+                StringBuilder out = new StringBuilder();
+                for (int i = 0; i < array.length(); i++) {
+                    String hint = array.optString(i).trim();
+                    if (hint.isEmpty()) {
+                        continue;
+                    }
+                    if (out.length() > 0) {
+                        out.append('\n');
+                    }
+                    out.append(hint);
+                }
+                return out.toString();
+            } catch (Exception e) {
+                return raw;
+            }
+        }
+    }
+
+    /** Fetches one URL with the app's user agent; anything but 200 is an error. */
+    private byte[] fetchBytes(String url) throws IOException {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(url).openConnection();
+            connection.setConnectTimeout(20000);
+            connection.setReadTimeout(120000);
+            connection.setRequestProperty("User-Agent", "Athr/1.0");
+            int code = connection.getResponseCode();
+            if (code != 200) {
+                throw new IOException("HTTP " + code);
+            }
+            return readAllBytes(connection.getInputStream());
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private static void writeFile(File target, byte[] body) throws IOException {
+        try (java.io.OutputStream out = new FileOutputStream(target)) {
+            out.write(body);
+        }
+    }
+
+    /** Writes the first file of a zip to target, whatever the entry happens to be called. */
+    private static void unzipSingleFile(File zip, File target) throws IOException {
+        try (ZipInputStream in = new ZipInputStream(new BufferedInputStream(
+                new FileInputStream(zip)))) {
+            ZipEntry entry;
+            while ((entry = in.getNextEntry()) != null) {
+                if (entry.isDirectory()) {
+                    continue;
+                }
+                try (java.io.OutputStream out = new FileOutputStream(target)) {
+                    byte[] buffer = new byte[16384];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                    }
+                }
+                return;
+            }
+        }
+        throw new IOException("zip is empty");
     }
 
     private byte[] fetchHadithCollection(String id) throws IOException {
@@ -3397,6 +3752,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         + "النصوص من hadith-api (fawazahmed0) بترخيص Unlicense، وتُنزَّل عند "
                         + "الطلب وتُحفظ داخل التطبيق. الدرجة منسوبة لمن صحّحها كما وردت في "
                         + "المصدر، وعناوين الكتب من hadith-json (AhmedBaset).");
+        addAboutSection(content, "شرح الأحاديث والفوائد",
+                "الشرح والفوائد في «الموسوعة الحديثية» من hadeethenc.com، تُنزَّل من الموسوعة "
+                        + "وتُحفظ داخل التطبيق، وحديث اليوم منها. والمحتوى مجاني للاستخدام "
+                        + "مع نسبة النص إلى الموسوعة كما تشترط شروطها.");
         addAboutSection(content, "ما لم يُبنَ بعد",
                 "التنقل بالجزء والحزب والصفحة، خريطة صفحات المصحف، الصوت والتزامن مع "
                         + "التلاوة، أسباب النزول، معاني الكلمات، البحث، المواقيت، الإعدادات.");
