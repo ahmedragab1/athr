@@ -2100,6 +2100,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 int ribbonColor = androidx.core.content.res.ResourcesCompat.getColor(
                         context.getResources(), R.color.bookmark_ribbon, null);
                 final Map<Integer, Set<Integer>> bookmarkedBySura = new HashMap<>();
+                Log.d(TAG, "RIB page=" + data.page + " rows=" + slots.length());
                 lines.removeAllViews();
                 for (int i = 0; i < slots.length(); i++) {
                     JSONArray slot = slots.optJSONArray(i);
@@ -2123,20 +2124,19 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                         row.setText(line.text);
                         row.setTag(line);
-                        // what the row actually carries, read back from the row itself
+                        // what the row actually carries, read back from the row itself, on
+                        // every row and whether or not a ribbon was asked for
                         CharSequence set = row.getText();
                         if (set instanceof Spanned) {
                             Spanned spans = (Spanned) set;
-                            int ribbons = spans.getSpans(0, spans.length(), BookmarkRibbonSpan.class).length;
-                            if (ribbons > 0) {
-                                Log.d(TAG, "row spans: class=" + set.getClass().getSimpleName()
-                                        + " total=" + spans.getSpans(0, spans.length(), Object.class).length
-                                        + " ribbons=" + ribbons
-                                        + " medallions=" + spans.getSpans(0, spans.length(),
-                                                AyahMedallionSpan.class).length
-                                        + " colors=" + spans.getSpans(0, spans.length(),
-                                                ForegroundColorSpan.class).length);
-                            }
+                            Log.d(TAG, "RIB row class=" + set.getClass().getSimpleName()
+                                    + " total=" + spans.getSpans(0, spans.length(), Object.class).length
+                                    + " ribbons=" + spans.getSpans(0, spans.length(),
+                                            BookmarkRibbonSpan.class).length
+                                    + " medallions=" + spans.getSpans(0, spans.length(),
+                                            AyahMedallionSpan.class).length);
+                        } else {
+                            Log.d(TAG, "RIB row NOT SPANNED class=" + set.getClass().getSimpleName());
                         }
                     } else if ("h".equals(kind)) {
                         // The surah banner: a green band across the page with the name on a
@@ -2553,10 +2553,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         if (marked == null) {
                             marked = db.bookmarkedAyahs(sura);
                             bookmarkedBySura.put(sura, marked);
+                            Log.d(TAG, "RIB lookup sura=" + sura + " marked=" + marked.size()
+                                    + (marked.isEmpty() ? " EMPTY" : " keys=" + keysOf(marked)));
                         }
                         if (marked.contains(ayah)) {
                             int start = Math.max(0, Math.min(segment.optInt(0), text.length()));
-                            inserts.add(new int[]{start, 0, 0});
+                            inserts.add(new int[]{start, 0, sura * 1000 + ayah});
                         }
                     }
                 }
@@ -2614,13 +2616,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         }
                     }
                 }
-                List<Integer> ribbonAt = new ArrayList<>();
+                List<int[]> ribbonAt = new ArrayList<>();
                 for (int i = 0; i < placed; i++) {
                     if (kind[i] == 1) {
                         spannable.setSpan(new AyahMedallionSpan(MainActivity.arabic(numbers[i]), badgeColor),
                                 at[i], at[i] + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                     } else {
-                        ribbonAt.add(at[i]);
+                        ribbonAt.add(new int[]{at[i], numbers[i]});
                     }
                 }
 
@@ -2650,10 +2652,27 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 System.arraycopy(ranges, 0, out.ranges, 0, filled);
                 // the two marks that were not appearing are the last two spans applied, to
                 // this one object, which is the object that is set on the row
-                for (int position : ribbonAt) {
-                    spannable.setSpan(new BookmarkRibbonSpan(ribbonColor), position, position + 1,
+                for (int[] ribbon : ribbonAt) {
+                    spannable.setSpan(new BookmarkRibbonSpan(ribbonColor), ribbon[0], ribbon[0] + 1,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
+                StringBuilder lineAyahs = new StringBuilder();
+                for (int i = 0; i < filled; i++) {
+                    if (lineAyahs.length() > 0) {
+                        lineAyahs.append(',');
+                    }
+                    lineAyahs.append(ranges[i][2]).append(':').append(ranges[i][3]);
+                }
+                StringBuilder ribbonKeys = new StringBuilder();
+                for (int[] ribbon : ribbonAt) {
+                    if (ribbonKeys.length() > 0) {
+                        ribbonKeys.append(',');
+                    }
+                    ribbonKeys.append(ribbon[1] / 1000).append(':').append(ribbon[1] % 1000)
+                            .append('@').append(ribbon[0]);
+                }
+                Log.d(TAG, "RIB line ayahs=[" + lineAyahs + "] ribbons=" + ribbonAt.size()
+                        + (ribbonAt.isEmpty() ? "" : " keys=" + ribbonKeys));
                 if (highlightFrom >= 0 && highlightTo > highlightFrom) {
                     // the ayah being recited, marked behind its own words
                     spannable.setSpan(new android.text.style.BackgroundColorSpan(playingColor),
@@ -2662,6 +2681,23 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 out.text = spannable;
                 out.words = buildWordSpans(text, segments, insertAt, placed, db, wordCache);
                 return out;
+            }
+
+            private static String keysOf(Set<Integer> values) {
+                StringBuilder out = new StringBuilder();
+                int seen = 0;
+                for (Integer value : values) {
+                    if (seen == 12) {
+                        out.append(",...");
+                        break;
+                    }
+                    if (seen > 0) {
+                        out.append(',');
+                    }
+                    out.append(value);
+                    seen++;
+                }
+                return out.toString();
             }
 
             private static int shiftFor(int offset, int[] ends, int count) {
