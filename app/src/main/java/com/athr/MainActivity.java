@@ -44,6 +44,7 @@ import android.widget.FrameLayout;
 import android.widget.GridLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -71,7 +72,16 @@ import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.io.InputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -86,6 +96,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 
 /**
  * The whole app: home, sura list, reader, tafsir sheet, bookmarks, about.
@@ -178,6 +189,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private final Map<Integer, Integer> tajweedColors = new HashMap<>();
     private final List<TajweedClass> tajweedClasses = new ArrayList<>();
     private final List<TafsirSource> tafsirSources = new ArrayList<>();
+    /** The rows of the tafsir library, by edition, so a download can update its own row. */
+    private final Map<String, TafsirRow> tafsirRows = new HashMap<>();
+    /** The download in flight, if any: one at a time, so the progress is never ambiguous. */
+    private TafsirDownload tafsirDownload;
     private final Map<String, Map<Integer, String>> tafsirCache =
             new LinkedHashMap<String, Map<Integer, String>>(8, 0.75f, true) {
                 @Override
@@ -1352,6 +1367,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         scrollParams.height = Math.max(floor, Math.min(body.getMeasuredHeight(), cap));
         scroll.setLayoutParams(scrollParams);
 
+        view.findViewById(R.id.tafsir_more).setOnClickListener(v -> {
+            dialog.dismiss();
+            showTafsirLibrary();
+        });
+
         dialog.setOnShowListener(d -> {
             View sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
             if (sheet != null) {
@@ -1871,20 +1891,465 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
     private Map<Integer, String> readTafsirPack(String sourceId, int sura) {
         Map<Integer, String> map = new HashMap<>();
-        String path = "tafsir/" + sourceId + "/" + sura + ".jsonl.gz";
-        try (BufferedReader reader = openGzip(path)) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (line.isEmpty()) {
-                    continue;
-                }
-                JSONArray row = new JSONArray(line);
-                map.put(row.getInt(0), row.getString(1));
+        // a downloaded tafsir lives in the app's files directory in the same pack format
+        // as the bundled ones, so both are read by the same loop below
+        File downloaded = new File(tafsirDir(sourceId), sura + ".jsonl.gz");
+        if (downloaded.isFile() && downloaded.length() > 0) {
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                    new GZIPInputStream(new FileInputStream(downloaded)), StandardCharsets.UTF_8))) {
+                readPackLines(reader, map);
+            } catch (Exception e) {
+                Log.d(TAG, "tafsir pack " + downloaded + ": " + e.getMessage());
             }
+            return map;
+        }
+        try (BufferedReader reader = openGzip("tafsir/" + sourceId + "/" + sura + ".jsonl.gz")) {
+            readPackLines(reader, map);
         } catch (Exception e) {
             // a missing pack shows as "no text for this source" in the sheet
         }
         return map;
+    }
+
+    private static void readPackLines(BufferedReader reader, Map<Integer, String> map)
+            throws IOException, org.json.JSONException {
+        String line;
+        while ((line = reader.readLine()) != null) {
+            if (line.isEmpty()) {
+                continue;
+            }
+            JSONArray row = new JSONArray(line);
+            map.put(row.getInt(0), row.getString(1));
+        }
+    }
+
+    // -------------------------------------------------------- tafsir library
+
+    /** One tafsir the app can fetch after install: what the library lists and shows. */
+    static class TafsirEdition {
+        final String id;
+        final String nameAr;
+        final String authorAr;
+        final long bytes;
+        final String note;
+
+        TafsirEdition(String id, String nameAr, String authorAr, long bytes, String note) {
+            this.id = id;
+            this.nameAr = nameAr;
+            this.authorAr = authorAr;
+            this.bytes = bytes;
+            this.note = note;
+        }
+    }
+
+    /** The live views of one catalogue row. */
+    static class TafsirRow {
+        TextView status;
+        TextView action;
+        ProgressBar progress;
+    }
+
+    /**
+     * The tafsirs the app can fetch after install: classical works whose authors died
+     * between the third and the eighth Hijri century, so the texts themselves carry no
+     * rights. They come from the quranpedia.net dumps as published by spa5k/tafsir_api,
+     * whose licence allows use inside apps; the byte counts are the real totals of the
+     * 114 sura files, measured against the published tree, not estimates.
+     *
+     * Left out on purpose: contemporary works that still belong to their authors or
+     * publishers (المختصر في التفسير لمركز تفسير، الوسيط لطنطاوي، تفسير ابن عثيمين،
+     * التحرير والتنوير لابن عاشور), and every edition above 30 MB so that no single
+     * download is a surprise on a phone.
+     */
+    static final TafsirEdition[] TAFSIR_CATALOG = {
+            new TafsirEdition("al-wajiz-wahidi", "الوجيز في تفسير الكتاب العزيز",
+                    "الواحدي (ت ٤٦٨هـ)", 965297L, "تراثي"),
+            new TafsirEdition("ar-tafsir-al-jalalayn", "تفسير الجلالين",
+                    "المحلي والسيوطي (ت ٩١١هـ)", 3081246L, "تراثي"),
+            new TafsirEdition("tafsir-al-sam-ani", "تفسير القرآن للسمعاني",
+                    "أبو المظفر السمعاني (ت ٤٨٩هـ)", 7666747L, "تراثي"),
+            new TafsirEdition("tafsir-al-nasafi", "مدارك التنزيل وحقائق التأويل",
+                    "النسفي (ت ٧١٠هـ)", 7971239L, "تراثي"),
+            new TafsirEdition("tafsir-al-baydawi", "أنوار التنزيل وأسرار التأويل",
+                    "البيضاوي (ت ٦٨٥هـ)", 8996039L, "تراثي"),
+            new TafsirEdition("tafsir-ibn-juzay", "التسهيل لعلوم التنزيل",
+                    "ابن جزي (ت ٧٤١هـ)", 9387897L, "تراثي"),
+            new TafsirEdition("ar-tafsir-al-jami-al-wajiz", "الجامع الوجيز",
+                    "د. أيمن فتحي عامر", 9798017L, "CC BY-ND 4.0"),
+            new TafsirEdition("tafsir-ibn-abi-hatim", "تفسير ابن أبي حاتم",
+                    "ابن أبي حاتم الرازي (ت ٣٢٧هـ)", 10849975L, "تراثي"),
+            new TafsirEdition("al-kashshaf-al-zamakhshari", "الكشاف عن حقائق التنزيل",
+                    "الزمخشري (ت ٥٣٨هـ)", 28492242L, "تراثي"),
+            new TafsirEdition("tafsir-al-mawardi", "النكت والعيون",
+                    "الماوردي (ت ٤٥٠هـ)", 31273768L, "تراثي"),
+    };
+
+    private int resColor(int id) {
+        return ResourcesCompat.getColor(getResources(), id, null);
+    }
+
+    /** Where a downloaded tafsir lives: the app's own files directory, never the SD card. */
+    private File tafsirDir(String id) {
+        return new File(new File(getFilesDir(), "tafsir"), id);
+    }
+
+    private static long dirBytes(File dir) {
+        long total = 0;
+        File[] files = dir.listFiles();
+        if (files == null) {
+            return 0;
+        }
+        for (File file : files) {
+            total += file.isFile() ? file.length() : dirBytes(file);
+        }
+        return total;
+    }
+
+    private static int surahFiles(File dir) {
+        int count = 0;
+        File[] files = dir.listFiles();
+        if (files == null) {
+            return 0;
+        }
+        for (File file : files) {
+            if (file.isFile() && file.getName().endsWith(".jsonl.gz") && file.length() > 0) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean deleteTree(File file) {
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                deleteTree(child);
+            }
+        }
+        return file.delete();
+    }
+
+    /** A size the way a phone shows it: tenths of a megabyte, in Arabic digits. */
+    private String sizeText(long bytes) {
+        if (bytes < 1048576L) {
+            return arabic((int) Math.max(1, Math.round(bytes / 1024.0))) + " ك.ب";
+        }
+        long tenths = Math.round(bytes * 10.0 / 1048576.0);
+        return arabic((int) (tenths / 10)) + "٫" + arabic((int) (tenths % 10)) + " م.ب";
+    }
+
+    private void showTafsirLibrary() {
+        exitFullScreen();
+        View view = inflate(R.layout.screen_tafsir_library);
+        view.findViewById(R.id.tafsir_library_back).setOnClickListener(v -> showHome());
+        LinearLayout content = view.findViewById(R.id.tafsir_library_content);
+        tafsirRows.clear();
+        for (TafsirEdition edition : TAFSIR_CATALOG) {
+            content.addView(tafsirRowView(edition));
+        }
+        TextView footer = new TextView(this);
+        footer.setText("التفاسير تُنزَّل من tafsir_api (spa5k/tafsir_api) بنصوص من "
+                + "quranpedia.net، وتُحفظ داخل التطبيق فتعمل بعد ذلك بلا إنترنت.");
+        footer.setTextSize(11f);
+        footer.setTextColor(resColor(R.color.sage_dim));
+        footer.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams footerParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        footerParams.setMargins(0, dp(6), 0, dp(10));
+        footer.setLayoutParams(footerParams);
+        content.addView(footer);
+        setScreen(view);
+    }
+
+    private View tafsirRowView(TafsirEdition edition) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setBackgroundColor(resColor(R.color.card));
+        int pad = dp(14);
+        row.setPadding(pad, pad, pad, pad);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowParams.setMargins(0, 0, 0, dp(10));
+        row.setLayoutParams(rowParams);
+
+        TextView name = new TextView(this);
+        name.setText(edition.nameAr);
+        name.setTextSize(15f);
+        name.setTypeface(null, Typeface.BOLD);
+        name.setTextColor(resColor(R.color.cream));
+        row.addView(name);
+
+        TextView meta = new TextView(this);
+        meta.setText(edition.authorAr + " · " + sizeText(edition.bytes) + " · " + edition.note);
+        meta.setTextSize(12f);
+        meta.setTextColor(resColor(R.color.sage));
+        LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        metaParams.setMargins(0, dp(4), 0, dp(10));
+        meta.setLayoutParams(metaParams);
+        row.addView(meta);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView action = new TextView(this);
+        action.setTextSize(13f);
+        action.setGravity(Gravity.CENTER);
+        action.setPadding(dp(16), dp(8), dp(16), dp(8));
+        actions.addView(action);
+
+        ProgressBar progress = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(114);
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(
+                resColor(R.color.gold_accent)));
+        progress.setVisibility(View.GONE);
+        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        progressParams.setMargins(dp(12), 0, 0, 0);
+        progress.setLayoutParams(progressParams);
+        actions.addView(progress);
+
+        TextView status = new TextView(this);
+        status.setTextSize(12f);
+        status.setTextColor(resColor(R.color.sage));
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        statusParams.setMargins(dp(12), 0, 0, 0);
+        status.setLayoutParams(statusParams);
+        actions.addView(status);
+
+        row.addView(actions);
+
+        TafsirRow holder = new TafsirRow();
+        holder.status = status;
+        holder.action = action;
+        holder.progress = progress;
+        tafsirRows.put(edition.id, holder);
+        action.setOnClickListener(v -> onTafsirAction(edition));
+        applyTafsirRowState(edition);
+        return row;
+    }
+
+    /** One place decides what a row says and offers: the state is read, never guessed. */
+    private void applyTafsirRowState(TafsirEdition edition) {
+        TafsirRow row = tafsirRows.get(edition.id);
+        if (row == null) {
+            return;
+        }
+        boolean running = tafsirDownload != null && edition.id.equals(tafsirDownload.edition.id);
+        File dir = tafsirDir(edition.id);
+        int have = surahFiles(dir);
+        if (running) {
+            row.action.setText("إلغاء");
+            row.action.setBackgroundResource(R.drawable.bg_library_button_alt);
+            row.action.setTextColor(resColor(R.color.green_dark));
+            row.progress.setVisibility(View.VISIBLE);
+            row.status.setVisibility(View.VISIBLE);
+            row.status.setText(arabic(Math.max(1, row.progress.getProgress())) + " / ١١٤");
+            return;
+        }
+        row.progress.setVisibility(View.GONE);
+        row.status.setVisibility(View.VISIBLE);
+        if (db.installedTafsirIds().contains(edition.id)) {
+            row.action.setText("حذف");
+            row.action.setBackgroundResource(R.drawable.bg_library_button_alt);
+            row.action.setTextColor(resColor(R.color.green_dark));
+            row.status.setText("مُحمّل · " + sizeText(dirBytes(dir)));
+        } else if (have > 0) {
+            row.action.setText("متابعة التحميل");
+            row.action.setBackgroundResource(R.drawable.bg_library_button);
+            row.action.setTextColor(resColor(R.color.white));
+            row.status.setText("نُزّلت " + arabic(have) + " سورة من ١١٤");
+        } else {
+            row.action.setText("تحميل");
+            row.action.setBackgroundResource(R.drawable.bg_library_button);
+            row.action.setTextColor(resColor(R.color.white));
+            row.status.setText("غير مُحمّل");
+        }
+    }
+
+    private void onTafsirAction(TafsirEdition edition) {
+        if (tafsirDownload != null && edition.id.equals(tafsirDownload.edition.id)) {
+            tafsirDownload.cancel();
+            return;
+        }
+        if (db.installedTafsirIds().contains(edition.id)) {
+            deleteTafsir(edition);
+            return;
+        }
+        startTafsirDownload(edition);
+    }
+
+    private void deleteTafsir(TafsirEdition edition) {
+        deleteTree(tafsirDir(edition.id));
+        db.removeInstalledTafsir(edition.id);
+        tafsirCache.clear();
+        reloadTafsirSources();
+        applyTafsirRowState(edition);
+        toast("حُذف " + edition.nameAr);
+    }
+
+    private void startTafsirDownload(TafsirEdition edition) {
+        if (tafsirDownload != null) {
+            toast("انتظر انتهاء التحميل الحالي");
+            return;
+        }
+        tafsirDownload = new TafsirDownload(edition);
+        tafsirDownload.start();
+        applyTafsirRowState(edition);
+    }
+
+    private void reloadTafsirSources() {
+        List<TafsirSource> sources = db.tafsirSources();
+        tafsirSources.clear();
+        tafsirSources.addAll(sources);
+    }
+
+    /**
+     * One sura of one tafsir, as the source publishes it: a JSON array of
+     * {"text","ayah","surah"}. jsDelivr first, then the same files without a pinned tag,
+     * so a moved tag does not turn into a failed download.
+     */
+    private byte[] fetchTafsirSurah(String id, int sura) throws IOException {
+        String[] urls = {
+                "https://cdn.jsdelivr.net/gh/spa5k/tafsir_api@v1.4.1/tafsir/" + id + "/" + sura + ".json",
+                "https://cdn.jsdelivr.net/gh/spa5k/tafsir_api/tafsir/" + id + "/" + sura + ".json",
+        };
+        IOException last = null;
+        for (String url : urls) {
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) new URL(url).openConnection();
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(25000);
+                connection.setRequestProperty("User-Agent", "Athr/1.0");
+                int code = connection.getResponseCode();
+                if (code != 200) {
+                    throw new IOException("HTTP " + code);
+                }
+                return readAllBytes(connection.getInputStream());
+            } catch (IOException e) {
+                last = e;
+                Log.d(TAG, "tafsir fetch " + url + ": " + e.getMessage());
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
+            }
+        }
+        throw last == null ? new IOException("لا مصدر") : last;
+    }
+
+    private static byte[] readAllBytes(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = in.read(buffer)) != -1) {
+            out.write(buffer, 0, read);
+        }
+        return out.toByteArray();
+    }
+
+    /**
+     * Writes one sura as the same gzipped JSONL pack the bundled tafsirs use, so a
+     * downloaded tafsir is read by exactly the same code path as a shipped one.
+     */
+    private static void writeTafsirPack(File target, JSONArray rows) throws IOException {
+        File temp = new File(target.getParentFile(), target.getName() + ".part");
+        try (Writer writer = new BufferedWriter(new OutputStreamWriter(
+                new GZIPOutputStream(new FileOutputStream(temp)), StandardCharsets.UTF_8))) {
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null) {
+                    continue;
+                }
+                JSONArray line = new JSONArray();
+                line.put(row.optInt("ayah"));
+                line.put(row.optString("text"));
+                writer.write(line.toString());
+                writer.write("\n");
+            }
+        }
+        if (!temp.renameTo(target)) {
+            throw new IOException("تعذّر حفظ " + target.getName());
+        }
+    }
+
+    /** Downloads one tafsir sura by sura, and can be cancelled between two of them. */
+    private class TafsirDownload extends Thread {
+
+        final TafsirEdition edition;
+        private volatile boolean cancelled;
+
+        TafsirDownload(TafsirEdition edition) {
+            super("tafsir-download");
+            this.edition = edition;
+        }
+
+        void cancel() {
+            cancelled = true;
+            toast("جارٍ الإلغاء…");
+        }
+
+        @Override
+        public void run() {
+            File dir = tafsirDir(edition.id);
+            if (!dir.exists() && !dir.mkdirs()) {
+                finish(false, "تعذّر إنشاء مجلد التحميل");
+                return;
+            }
+            for (int sura = 1; sura <= 114; sura++) {
+                if (cancelled) {
+                    finish(false, "أُلغي التحميل");
+                    return;
+                }
+                File target = new File(dir, sura + ".jsonl.gz");
+                if (target.exists() && target.length() > 0) {
+                    continue;
+                }
+                try {
+                    byte[] body = fetchTafsirSurah(edition.id, sura);
+                    writeTafsirPack(target, new JSONArray(new String(body, StandardCharsets.UTF_8)));
+                } catch (Exception e) {
+                    Log.d(TAG, "tafsir download " + edition.id + " sura " + sura + ": " + e);
+                    finish(false, "توقف التحميل عند سورة " + arabic(sura));
+                    return;
+                }
+                progress(sura, dirBytes(dir));
+            }
+            finish(true, null);
+        }
+
+        private void progress(int sura, long bytes) {
+            runOnUiThread(() -> {
+                TafsirRow row = tafsirRows.get(edition.id);
+                if (row == null) {
+                    return;
+                }
+                row.progress.setProgress(sura);
+                row.status.setText(arabic(sura) + " / ١١٤ · " + sizeText(bytes));
+            });
+        }
+
+        private void finish(boolean complete, String message) {
+            runOnUiThread(() -> {
+                if (tafsirDownload == this) {
+                    tafsirDownload = null;
+                }
+                if (complete) {
+                    db.addInstalledTafsir(edition.id, edition.nameAr, edition.authorAr,
+                            dirBytes(tafsirDir(edition.id)));
+                    tafsirCache.clear();
+                    reloadTafsirSources();
+                    toast("تم تحميل " + edition.nameAr);
+                } else if (message != null) {
+                    toast(message);
+                }
+                applyTafsirRowState(edition);
+            });
+        }
     }
 
     // ----------------------------------------------------------------- about
@@ -1909,6 +2374,24 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 "ابن كثير، الطبري، القرطبي، السعدي، الميسر، البغوي — نصوص كاملة من "
                         + "tafsir_api (v1.4.1) التي تجمعها من qul.tarteel.ai. "
                         + "النصوص لمالكيها، وترخيص الكود لا يغطيها.");
+        addAboutSection(content, "تفاسير إضافية",
+                "عشرة تفاسير تراثية يمكن تنزيلها من داخل التطبيق: الجلالين، البيضاوي، النسفي، "
+                        + "ابن جزي، السمعاني، الواحدي، ابن أبي حاتم، الزمخشري، الماوردي، "
+                        + "والجامع الوجيز. النصوص من tafsir_api (spa5k/tafsir_api) بنسخة "
+                        + "quranpedia.net، ورخصتها تسمح بالاستخدام داخل التطبيقات. "
+                        + "التنزيل يبقى داخل التطبيق ويعمل بعدها بلا إنترنت.");
+        TextView library = new TextView(this);
+        library.setText("المزيد من التفاسير ›");
+        library.setTextSize(15f);
+        library.setTypeface(null, Typeface.BOLD);
+        library.setTextColor(ResourcesCompat.getColor(getResources(), R.color.gold_bright, null));
+        LinearLayout.LayoutParams libraryParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        libraryParams.setMargins(0, 0, 0, dp(18));
+        library.setLayoutParams(libraryParams);
+        library.setOnClickListener(v -> showTafsirLibrary());
+        content.addView(library);
+
         addAboutSection(content, "ما لم يُبنَ بعد",
                 "التنقل بالجزء والحزب والصفحة، خريطة صفحات المصحف، الصوت والتزامن مع "
                         + "التلاوة، أسباب النزول، معاني الكلمات، البحث، المواقيت، الإعدادات.");
@@ -3345,6 +3828,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             this.context = context;
             // heal whatever a previous launch could not seed, before the UI reads anything
             ensureSeeded();
+            ensureTafsirInstalled();
         }
 
         @Override
@@ -3362,6 +3846,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     + " name_en TEXT NOT NULL, color TEXT NOT NULL, priority INTEGER NOT NULL)");
             database.execSQL("CREATE TABLE tafsir_source (id TEXT PRIMARY KEY, name_ar TEXT NOT NULL,"
                     + " name_en TEXT NOT NULL, author_ar TEXT NOT NULL, sort_order INTEGER NOT NULL)");
+            database.execSQL("CREATE TABLE IF NOT EXISTS tafsir_installed (id TEXT PRIMARY KEY,"
+                    + " name_ar TEXT NOT NULL, author_ar TEXT NOT NULL, bytes INTEGER NOT NULL,"
+                    + " installed_at INTEGER NOT NULL)");
             database.execSQL("CREATE TABLE bookmark (id INTEGER PRIMARY KEY AUTOINCREMENT,"
                     + " sura INTEGER NOT NULL, ayah INTEGER NOT NULL, kind INTEGER NOT NULL DEFAULT 0,"
                     + " created_at INTEGER NOT NULL)");
@@ -3945,6 +4432,61 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 }
             }
             return out;
+        }
+
+        /**
+         * What the user downloaded, so the library knows on the next launch. The table is
+         * created on every open rather than in a version bump: a new table changes nothing
+         * the existing seed depends on, and this way an install from before this feature
+         * gets it without a migration.
+         */
+        void ensureTafsirInstalled() {
+            getWritableDatabase().execSQL("CREATE TABLE IF NOT EXISTS tafsir_installed ("
+                    + "id TEXT PRIMARY KEY, name_ar TEXT NOT NULL, author_ar TEXT NOT NULL,"
+                    + " bytes INTEGER NOT NULL, installed_at INTEGER NOT NULL)");
+        }
+
+        Set<String> installedTafsirIds() {
+            Set<String> out = new HashSet<>();
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT id FROM tafsir_installed", null)) {
+                while (cursor.moveToNext()) {
+                    out.add(cursor.getString(0));
+                }
+            }
+            return out;
+        }
+
+        /**
+         * Records a finished download and adds it to the sources the tafsir sheet reads, so
+         * a downloaded tafsir sits beside the six bundled ones in the sheet and in the
+         * comparison without any other change.
+         */
+        void addInstalledTafsir(String id, String nameAr, String authorAr, long bytes) {
+            SQLiteDatabase database = getWritableDatabase();
+            ContentValues values = new ContentValues();
+            values.put("id", id);
+            values.put("name_ar", nameAr);
+            values.put("author_ar", authorAr);
+            values.put("bytes", bytes);
+            values.put("installed_at", System.currentTimeMillis());
+            database.insertWithOnConflict("tafsir_installed", null, values,
+                    SQLiteDatabase.CONFLICT_REPLACE);
+
+            ContentValues source = new ContentValues();
+            source.put("id", id);
+            source.put("name_ar", nameAr);
+            source.put("name_en", id);
+            source.put("author_ar", authorAr);
+            source.put("sort_order", 100 + installedTafsirIds().size());
+            database.insertWithOnConflict("tafsir_source", null, source,
+                    SQLiteDatabase.CONFLICT_REPLACE);
+        }
+
+        void removeInstalledTafsir(String id) {
+            SQLiteDatabase database = getWritableDatabase();
+            database.delete("tafsir_installed", "id = ?", new String[]{id});
+            database.delete("tafsir_source", "id = ?", new String[]{id});
         }
 
         PageData page(int page) {

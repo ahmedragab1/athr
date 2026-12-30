@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- the recitation is streamed; nothing is downloaded or cached -->
+    <!-- the recitation is streamed, and a tafsir the user asks for is downloaded once
+         into the app's own files directory; the mushaf, its tajweed and the six bundled
+         tafsirs never touch the network -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application

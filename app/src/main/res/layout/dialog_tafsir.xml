@@ -135,4 +135,15 @@
             </ScrollView>
         </LinearLayout>
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/tafsir_more"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="center"
+        android:padding="10dp"
+        android:text="المزيد من التفاسير ›"
+        android:textColor="@color/green_mid"
+        android:textSize="13sp" />
 </LinearLayout>
