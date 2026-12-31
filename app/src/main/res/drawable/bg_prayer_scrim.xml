@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The veil over the hero artwork. Measured against this picture's own pixels: the sky at
      the top keeps its colour (0.28), the band where the prayer name, the countdown and the
-     Hijri line sit is deepened (0.69 at 55%), and the foot under the six times is deepest
-     (0.87). At those stops the cream type clears 5:1 at its weakest point and the gold time
-     3.5:1, at full screen brightness. -->
+     Hijri line sit is deepened (0.72 at 55%), and the foot under the six times is deepest
+     (0.88). At those stops the cream type clears 4.7:1 at its weakest point — the small
+     «الصلاة القادمة» over the bright sky — and the gold time 5.3:1, at full brightness. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <gradient
         android:angle="270"
         android:startColor="#470A100C"
-        android:centerColor="#B00A100C"
+        android:centerColor="#B70A100C"
         android:centerY="0.55"
-        android:endColor="#DE0A100C" />
+        android:endColor="#E00A100C" />
 </shape>

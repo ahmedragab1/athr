@@ -143,11 +143,29 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private String prayerPlace = "";
     private boolean prayerHasFix = false;
     private boolean prayerAsked = false;
+    /** True while the pin is asking for a fresh fix, so a second tap does nothing. */
+    private boolean prayerRefreshing = false;
     private View prayerHero;
     private int[] prayerToday;
     private int prayerDay = -1;
     private final Handler prayerHandler = new Handler(Looper.getMainLooper());
     private Runnable prayerTicker;
+    /** Gives up on a refresh that never produced a fix, and puts the place back. */
+    private final Runnable prayerRefreshTimeout = new Runnable() {
+        @Override
+        public void run() {
+            if (!prayerRefreshing) {
+                return;
+            }
+            prayerRefreshing = false;
+            if (prayerHero == null) {
+                return;
+            }
+            ((TextView) prayerHero.findViewById(R.id.hero_place))
+                    .setText(prayerPlace.isEmpty() ? "موقعك الحالي" : prayerPlace);
+            toast("لم يصل موقع جديد. تأكد أن تحديد الموقع مفتوح");
+        }
+    };
     private static final String BASMALA = "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ";
     private static final int AYAH_COUNT = 6236;
 
@@ -7560,6 +7578,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             backdrop.setImageResource(artwork);
             backdrop.setVisibility(View.VISIBLE);
         }
+        // the pin is the refresh button: a tap asks for a new fix and recomputes the times
+        prayerHero.findViewById(R.id.hero_place_row)
+                .setOnClickListener(v -> refreshPrayerNow());
         fillPrayerRow();
         refreshPrayerHero();
         startPrayerTicker();
@@ -7668,6 +7689,21 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     }
 
     /**
+     * The pin's tap: asks for a fresh fix and says so on the place line until it lands or the
+     * wait runs out. The times and the countdown are recomputed the moment a fix arrives.
+     */
+    private void refreshPrayerNow() {
+        if (prayerRefreshing || prayerHero == null) {
+            return;
+        }
+        prayerRefreshing = true;
+        ((TextView) prayerHero.findViewById(R.id.hero_place)).setText("جارٍ تحديث الموقع…");
+        prayerHandler.removeCallbacks(prayerRefreshTimeout);
+        prayerHandler.postDelayed(prayerRefreshTimeout, 15000L);
+        resolvePrayerLocation();
+    }
+
+    /**
      * Where the phone is, for the prayer times. A fix already known is used at once, a fresh
      * one is asked for, and the block keeps Cairo's coordinates until either arrives — so the
      * hero is never empty, whether location is slow, off or refused.
@@ -7740,14 +7776,27 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private void applyPrayerLocation(double lat, double lng) {
         boolean moved = !prayerHasFix || Math.abs(lat - prayerLat) > 0.002
                 || Math.abs(lng - prayerLng) > 0.002;
+        boolean wasRefresh = prayerRefreshing;
         prayerLat = lat;
         prayerLng = lng;
         prayerHasFix = true;
+        prayerRefreshing = false;
+        prayerHandler.removeCallbacks(prayerRefreshTimeout);
         if (!moved) {
+            if (wasRefresh) {
+                if (prayerHero != null) {
+                    ((TextView) prayerHero.findViewById(R.id.hero_place))
+                            .setText(prayerPlace.isEmpty() ? "موقعك الحالي" : prayerPlace);
+                }
+                toast("المواقيت محدَّثة على موقعك الحالي");
+            }
             return;
         }
         refreshPrayerHero();
         describePlace(lat, lng);
+        if (wasRefresh) {
+            toast("حُدِّث الموقع والمواقيت");
+        }
     }
 
     /** The city under the fix, for the pin line. Silent when the phone has no geocoder. */

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The small diamond that brackets an ornamented heading. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="8dp" android:height="8dp"
+    android:viewportWidth="8" android:viewportHeight="8">
+    <path android:fillColor="#E8D9A8" android:pathData="M4,0.6L7.4,4L4,7.4L0.6,4z" />
+</vector>

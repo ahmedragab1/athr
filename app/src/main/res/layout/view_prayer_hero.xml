@@ -6,7 +6,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/prayer_hero"
     android:layout_width="match_parent"
-    android:layout_height="392dp"
+    android:layout_height="344dp"
     android:background="@drawable/bg_prayer_hero">
 
     <ImageView
@@ -77,25 +77,33 @@
                     android:textStyle="bold" />
 
                 <LinearLayout
+                    android:id="@+id/hero_place_row"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:orientation="horizontal"
+                    android:paddingStart="2dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="6dp"
+                    android:paddingBottom="4dp">
 
                     <ImageView
-                        android:layout_width="14dp"
-                        android:layout_height="14dp"
-                        android:contentDescription="@null"
+                        android:layout_width="15dp"
+                        android:layout_height="15dp"
+                        android:contentDescription="تحديث الموقع والمواقيت"
                         android:src="@drawable/ic_prayer_pin" />
 
                     <TextView
                         android:id="@+id/hero_place"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="4dp"
-                        android:maxLines="1"
+                        android:layout_marginStart="5dp"
                         android:ellipsize="end"
+                        android:maxLines="1"
                         android:textColor="@color/cream"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -109,12 +117,47 @@
                 android:gravity="end"
                 android:orientation="vertical">
 
-                <TextView
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="باقي"
-                    android:textColor="@color/cream"
-                    android:textSize="13sp" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1"
+                        android:background="@color/hero_line" />
+
+                    <ImageView
+                        android:layout_width="7dp"
+                        android:layout_height="7dp"
+                        android:layout_marginStart="6dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_ornament_diamond" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:layout_marginEnd="5dp"
+                        android:text="باقي"
+                        android:textColor="@color/cream"
+                        android:textSize="13sp" />
+
+                    <ImageView
+                        android:layout_width="7dp"
+                        android:layout_height="7dp"
+                        android:layout_marginEnd="6dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_ornament_diamond" />
+
+                    <View
+                        android:layout_width="0dp"
+                        android:layout_height="1dp"
+                        android:layout_weight="1"
+                        android:background="@color/hero_line" />
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/hero_countdown"
@@ -174,14 +217,28 @@
                 android:layout_weight="1"
                 android:background="@color/hero_line" />
 
+            <ImageView
+                android:layout_width="7dp"
+                android:layout_height="7dp"
+                android:layout_marginStart="8dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_ornament_diamond" />
+
             <TextView
                 android:id="@+id/hero_hijri"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:layout_marginEnd="10dp"
+                android:layout_marginStart="7dp"
+                android:layout_marginEnd="7dp"
                 android:textColor="@color/cream"
                 android:textSize="13sp" />
+
+            <ImageView
+                android:layout_width="7dp"
+                android:layout_height="7dp"
+                android:layout_marginEnd="8dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_ornament_diamond" />
 
             <View
                 android:layout_width="0dp"
