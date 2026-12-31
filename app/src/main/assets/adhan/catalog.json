@@ -6,8 +6,7 @@
   "seconds": 708,
   "bytes": 11340675,
   "format": "mp3",
-  "embedded": true,
-  "asset": "adhan/islam_sobhi_takbir.mp3"
+  "embedded": false
  },
  {
   "id": "adhan-02",

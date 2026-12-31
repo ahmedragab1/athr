@@ -839,8 +839,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             @Override
             public void run() {
                 List<File> files = AdhanPrefs.recordings(MainActivity.this);
-                folderNote.setText("تسجيل واحد داخل التطبيق يعمل بلا إنترنت، والباقي "
-                        + "يُنزَّل مرة واحدة عند اختياره. وملفاتك الخاصة تظهر معها إذا وضعتها في "
+                folderNote.setText("لا يوجد تسجيل داخل التطبيق. كل مؤذن في القائمة "
+                        + "يُنزَّل مرة واحدة عند اختياره ويبقى على الجهاز. وملفاتك الخاصة تظهر "
+                        + "معها إذا وضعتها في "
                         + AdhanPrefs.folder(MainActivity.this).getAbsolutePath()
                         + (files.isEmpty() ? "" : " — وفيها الآن " + arabic(files.size()) + "."));
             }
