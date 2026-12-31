@@ -4480,6 +4480,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         final List<StoryPoint> lessons = new ArrayList<>();
         final List<StorySource> sources = new ArrayList<>();
         final List<StoryPoint> review = new ArrayList<>();
+        /** The card of the book this story comes from, when it is not the main book. */
+        final List<String> sourceCard = new ArrayList<>();
 
         boolean hasImage() {
             for (StoryChapter chapter : chapters) {
@@ -4604,6 +4606,17 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         story.fullName = json.optString("fullName");
         story.group = json.optString("group");
         story.sourcesNote = json.optString("sourcesNote");
+        JSONObject card = json.optJSONObject("sourceCard");
+        if (card != null) {
+            String[] cardKeys = {"book", "edition", "digitalCopy", "documentation"};
+            String[] cardLabels = {"الكتاب", "الطبعة", "النص الرقمي", "التوثيق"};
+            for (int i = 0; i < cardKeys.length; i++) {
+                String value = card.optString(cardKeys[i]);
+                if (!value.isEmpty()) {
+                    story.sourceCard.add(cardLabels[i] + ": " + value);
+                }
+            }
+        }
         JSONArray aliases = json.optJSONArray("aliases");
         for (int i = 0; aliases != null && i < aliases.length(); i++) {
             String alias = aliases.optString(i);
@@ -4896,7 +4909,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         box.addView(storyLine(source.reference, 11f, R.color.sage_dim));
                     }
                 }
-                for (String line : sourceCardLines()) {
+                for (String line : sourceCardLines(story)) {
                     TextView card = storyLine(line, 11f, R.color.sage_dim);
                     card.setLineSpacing(dp(3), 1f);
                     box.addView(card);
@@ -4975,7 +4988,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     }
 
     /** The book card of the sample, so the edition and the Shamela id travel with every story. */
-    private List<String> sourceCardLines() {
+    private List<String> sourceCardLines(Story story) {
+        if (story != null && !story.sourceCard.isEmpty()) {
+            return story.sourceCard;
+        }
         List<String> lines = new ArrayList<>();
         try {
             JSONObject card = new JSONObject(new String(
