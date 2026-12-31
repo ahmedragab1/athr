@@ -7612,7 +7612,7 @@ interface AyahActions {
         LinearLayout row = prayerHero.findViewById(R.id.hero_prayers);
         for (int i = 0; i < row.getChildCount() && i < prayerToday.length; i++) {
             ((TextView) row.getChildAt(i).findViewById(R.id.prayer_time))
-                    .setText(clock(prayerToday[i]));
+                    .setText(clockShort(prayerToday[i]));
         }
         TextView place = prayerHero.findViewById(R.id.hero_place);
         place.setText(prayerPlace.isEmpty() ? "موقعك الحالي" : prayerPlace);
@@ -7828,6 +7828,16 @@ interface AyahActions {
             shown = 12;
         }
         return arabic(shown) + ":" + padded(minute) + (hour < 12 ? " ص" : " م");
+    }
+
+    /** «١١:٥٦», the compact form the six-prayer row uses so each one fits its column. */
+    private String clockShort(int minutesFromMidnight) {
+        int hour = (minutesFromMidnight / 60) % 24;
+        int shown = hour % 12;
+        if (shown == 0) {
+            shown = 12;
+        }
+        return arabic(shown) + ":" + padded(minutesFromMidnight % 60);
     }
 
     /** Two digits, Arabic-Indic, for the countdown. */
