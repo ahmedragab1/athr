@@ -3216,12 +3216,18 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
     /**
      * A story answers to the name it is listed under, to its fuller name with the nasab and the
-     * kunya, and to its headline, so «أبو هريرة» and «عبد الرحمن بن صخر» both find the same man.
+     * kunya, to its headline, and to the laqabs صفة الصفوة itself gives him, so «أبو هريرة»,
+     * «عبد الرحمن بن صخر» and «الفاروق» each find the man they belong to.
      */
     private static boolean storyMatches(Story story, String query) {
         String[] fields = {story.name, story.fullName, story.title};
         for (String field : fields) {
             if (field != null && normalizeArabic(field).contains(query)) {
+                return true;
+            }
+        }
+        for (String alias : story.aliases) {
+            if (normalizeArabic(alias).contains(query)) {
                 return true;
             }
         }
@@ -3867,6 +3873,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         String fullName = "";
         String group = "";
         String sourcesNote = "";
+        /** What the book itself calls him: «الصديق», «الفاروق», «سيد الخزرج». */
+        final List<String> aliases = new ArrayList<>();
         final List<StoryChapter> chapters = new ArrayList<>();
         final List<StoryPoint> events = new ArrayList<>();
         final List<StoryPoint> lessons = new ArrayList<>();
@@ -3996,6 +4004,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         story.fullName = json.optString("fullName");
         story.group = json.optString("group");
         story.sourcesNote = json.optString("sourcesNote");
+        JSONArray aliases = json.optJSONArray("aliases");
+        for (int i = 0; aliases != null && i < aliases.length(); i++) {
+            String alias = aliases.optString(i);
+            if (alias != null && !alias.trim().isEmpty()) {
+                story.aliases.add(alias.trim());
+            }
+        }
         JSONArray chapters = json.optJSONArray("chapters");
         for (int i = 0; chapters != null && i < chapters.length(); i++) {
             JSONObject item = chapters.optJSONObject(i);
