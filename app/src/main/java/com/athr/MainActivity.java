@@ -32,6 +32,15 @@ import android.util.JsonReader;
 import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.location.Address;
+import android.location.Geocoder;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Bundle;
 import android.text.Spannable;
 import android.text.SpannableString;
@@ -118,6 +127,27 @@ import java.util.zip.ZipInputStream;
 public class MainActivity extends AppCompatActivity implements AyahActions, PageActions {
 
     private static final String TAG = "AthrReader";
+
+    // ---------------------------------------------------------------- prayer times
+
+    private static final int REQ_PRAYER_LOCATION = 4711;
+    /** Cairo, used only until a fix arrives or when the phone refuses location. */
+    private static final double PRAYER_FALLBACK_LAT = 30.0444;
+    private static final double PRAYER_FALLBACK_LNG = 31.2357;
+    private static final int[] PRAYER_ICONS = {
+            R.drawable.ic_prayer_fajr, R.drawable.ic_prayer_sunrise, R.drawable.ic_prayer_dhuhr,
+            R.drawable.ic_prayer_asr, R.drawable.ic_prayer_maghrib, R.drawable.ic_prayer_isha};
+
+    private double prayerLat = PRAYER_FALLBACK_LAT;
+    private double prayerLng = PRAYER_FALLBACK_LNG;
+    private String prayerPlace = "";
+    private boolean prayerHasFix = false;
+    private boolean prayerAsked = false;
+    private View prayerHero;
+    private int[] prayerToday;
+    private int prayerDay = -1;
+    private final Handler prayerHandler = new Handler(Looper.getMainLooper());
+    private Runnable prayerTicker;
     private static final String BASMALA = "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ";
     private static final int AYAH_COUNT = 6236;
 
@@ -353,6 +383,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         if (view.findViewById(R.id.ayah_list) == null) {
             releaseRecitation();
         }
+        // the countdown ticks only while the home hero is the screen on show
+        if (view.findViewById(R.id.prayer_hero) == null) {
+            stopPrayerTicker();
+            prayerHero = null;
+        }
         container.removeAllViews();
         container.addView(view);
     }
@@ -360,6 +395,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     @Override
     protected void onDestroy() {
         releaseRecitation();
+        stopPrayerTicker();
         super.onDestroy();
     }
 
@@ -607,6 +643,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         });
 
         view.findViewById(R.id.about_link).setOnClickListener(v -> showAbout());
+        bindPrayerHero(view);
         bindHadithOfDay(view);
 
         GridLayout grid = view.findViewById(R.id.tiles_grid);
@@ -7523,6 +7560,287 @@ interface AyahActions {
     void onCopy(MainActivity.Ayah a);
 
     void onShare(MainActivity.Ayah a);
+
+    // ---------------------------------------------------------------- prayer times
+
+    /** Wires the home hero: the six times, the next prayer, the countdown and the date. */
+    private void bindPrayerHero(View home) {
+        prayerHero = home.findViewById(R.id.prayer_hero);
+        if (prayerHero == null) {
+            return;
+        }
+        ImageView backdrop = prayerHero.findViewById(R.id.prayer_hero_image);
+        // An artwork dropped in as res/drawable/prayer_backdrop fills the block. Without it
+        // the block keeps its own field, so there is never a broken or empty hero.
+        int artwork = getResources().getIdentifier("prayer_backdrop", "drawable", getPackageName());
+        if (artwork != 0) {
+            backdrop.setImageResource(artwork);
+            backdrop.setVisibility(View.VISIBLE);
+        }
+        fillPrayerRow();
+        refreshPrayerHero();
+        startPrayerTicker();
+        resolvePrayerLocation();
+    }
+
+    private void fillPrayerRow() {
+        LinearLayout row = prayerHero.findViewById(R.id.hero_prayers);
+        if (row.getChildCount() > 0) {
+            return;
+        }
+        LayoutInflater inflater = LayoutInflater.from(this);
+        for (int i = 0; i < PrayerTimes.NAMES.length; i++) {
+            View item = inflater.inflate(R.layout.item_prayer, row, false);
+            ((ImageView) item.findViewById(R.id.prayer_icon)).setImageResource(PRAYER_ICONS[i]);
+            ((TextView) item.findViewById(R.id.prayer_name)).setText(PrayerTimes.NAMES[i]);
+            row.addView(item);
+        }
+    }
+
+    /** Recomputes today's six times and repaints the hero. */
+    private void refreshPrayerHero() {
+        if (prayerHero == null) {
+            return;
+        }
+        Calendar now = Calendar.getInstance();
+        int year = now.get(Calendar.YEAR);
+        int month = now.get(Calendar.MONTH) + 1;
+        int day = now.get(Calendar.DAY_OF_MONTH);
+        prayerDay = year * 400 + month * 32 + day;
+        prayerToday = PrayerTimes.forDay(prayerLat, prayerLng, year, month, day);
+
+        LinearLayout row = prayerHero.findViewById(R.id.hero_prayers);
+        for (int i = 0; i < row.getChildCount() && i < prayerToday.length; i++) {
+            ((TextView) row.getChildAt(i).findViewById(R.id.prayer_time))
+                    .setText(clock(prayerToday[i]));
+        }
+        TextView place = prayerHero.findViewById(R.id.hero_place);
+        place.setText(prayerPlace.isEmpty() ? "موقعك الحالي" : prayerPlace);
+        ((TextView) prayerHero.findViewById(R.id.hero_hijri))
+                .setText(HijriDate.format(now.getTimeInMillis()));
+        updateCountdown();
+    }
+
+    /** The next prayer and what is left of the wait, refreshed every second. */
+    private void updateCountdown() {
+        if (prayerHero == null || prayerToday == null) {
+            return;
+        }
+        Calendar now = Calendar.getInstance();
+        int dayKey = now.get(Calendar.YEAR) * 400 + (now.get(Calendar.MONTH) + 1) * 32
+                + now.get(Calendar.DAY_OF_MONTH);
+        if (dayKey != prayerDay) {
+            refreshPrayerHero();
+            return;
+        }
+        long millis = System.currentTimeMillis();
+        int index = -1;
+        int minutes = 0;
+        long at = 0;
+        for (int i = 0; i < prayerToday.length; i++) {
+            long instant = PrayerTimes.instant(now.get(Calendar.YEAR), now.get(Calendar.MONTH) + 1,
+                    now.get(Calendar.DAY_OF_MONTH), prayerToday[i]);
+            if (instant > millis) {
+                index = i;
+                minutes = prayerToday[i];
+                at = instant;
+                break;
+            }
+        }
+        if (index < 0) {
+            // past Isha: the next prayer is tomorrow's Fajr
+            Calendar tomorrow = Calendar.getInstance();
+            tomorrow.add(Calendar.DAY_OF_MONTH, 1);
+            int[] next = PrayerTimes.forDay(prayerLat, prayerLng, tomorrow.get(Calendar.YEAR),
+                    tomorrow.get(Calendar.MONTH) + 1, tomorrow.get(Calendar.DAY_OF_MONTH));
+            index = PrayerTimes.FAJR;
+            minutes = next[PrayerTimes.FAJR];
+            at = PrayerTimes.instant(tomorrow.get(Calendar.YEAR), tomorrow.get(Calendar.MONTH) + 1,
+                    tomorrow.get(Calendar.DAY_OF_MONTH), minutes);
+        }
+        ((TextView) prayerHero.findViewById(R.id.hero_next_name)).setText(PrayerTimes.NAMES[index]);
+        ((TextView) prayerHero.findViewById(R.id.hero_next_time)).setText(clock(minutes));
+        long left = Math.max(0L, at - millis) / 1000L;
+        ((TextView) prayerHero.findViewById(R.id.hero_countdown)).setText(
+                padded(left / 3600) + ":" + padded((left % 3600) / 60) + ":" + padded(left % 60));
+    }
+
+    private void startPrayerTicker() {
+        stopPrayerTicker();
+        prayerTicker = new Runnable() {
+            @Override
+            public void run() {
+                updateCountdown();
+                prayerHandler.postDelayed(this, 1000L);
+            }
+        };
+        prayerHandler.postDelayed(prayerTicker, 1000L);
+    }
+
+    private void stopPrayerTicker() {
+        if (prayerTicker != null) {
+            prayerHandler.removeCallbacks(prayerTicker);
+            prayerTicker = null;
+        }
+    }
+
+    /**
+     * Where the phone is, for the prayer times. A fix already known is used at once, a fresh
+     * one is asked for, and the block keeps Cairo's coordinates until either arrives — so the
+     * hero is never empty, whether location is slow, off or refused.
+     */
+    private void resolvePrayerLocation() {
+        boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        if (!fine && !coarse) {
+            if (!prayerAsked) {
+                prayerAsked = true;
+                requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_PRAYER_LOCATION);
+            }
+            return;
+        }
+        LocationManager manager = (LocationManager) getSystemService(LOCATION_SERVICE);
+        if (manager == null) {
+            return;
+        }
+        Location best = null;
+        for (String provider : new String[]{LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER}) {
+            try {
+                Location candidate = manager.getLastKnownLocation(provider);
+                if (candidate != null && (best == null || candidate.getTime() > best.getTime())) {
+                    best = candidate;
+                }
+            } catch (SecurityException ignored) {
+                // the permission was granted and then taken away: the fallback stays
+            } catch (Throwable ignored) {
+                // a provider this phone does not have
+            }
+        }
+        if (best != null && System.currentTimeMillis() - best.getTime() < 24L * 3600L * 1000L) {
+            applyPrayerLocation(best.getLatitude(), best.getLongitude());
+        }
+        // LocationListener carries four methods, so it is spelled out rather than a lambda.
+        LocationListener listener = new LocationListener() {
+            @Override
+            public void onLocationChanged(Location location) {
+                if (location != null) {
+                    applyPrayerLocation(location.getLatitude(), location.getLongitude());
+                }
+            }
+
+            @Override
+            public void onStatusChanged(String provider, int status, Bundle extras) {
+            }
+
+            @Override
+            public void onProviderEnabled(String provider) {
+            }
+
+            @Override
+            public void onProviderDisabled(String provider) {
+            }
+        };
+        for (String provider : new String[]{LocationManager.NETWORK_PROVIDER,
+                LocationManager.GPS_PROVIDER}) {
+            try {
+                manager.requestSingleUpdate(provider, listener, Looper.getMainLooper());
+            } catch (Throwable ignored) {
+                // no such provider, or no permission left: the known fix or the fallback stands
+            }
+        }
+    }
+
+    private void applyPrayerLocation(double lat, double lng) {
+        boolean moved = !prayerHasFix || Math.abs(lat - prayerLat) > 0.002
+                || Math.abs(lng - prayerLng) > 0.002;
+        prayerLat = lat;
+        prayerLng = lng;
+        prayerHasFix = true;
+        if (!moved) {
+            return;
+        }
+        refreshPrayerHero();
+        describePlace(lat, lng);
+    }
+
+    /** The city under the fix, for the pin line. Silent when the phone has no geocoder. */
+    private void describePlace(double lat, double lng) {
+        new Thread(() -> {
+            String label = "";
+            try {
+                Geocoder geocoder = new Geocoder(this, new Locale("ar"));
+                List<Address> found = geocoder.getFromLocation(lat, lng, 1);
+                if (found != null && !found.isEmpty()) {
+                    Address address = found.get(0);
+                    String city = address.getLocality();
+                    if (city == null || city.isEmpty()) {
+                        city = address.getSubAdminArea();
+                    }
+                    if (city == null || city.isEmpty()) {
+                        city = address.getAdminArea();
+                    }
+                    if (city != null && !city.isEmpty()) {
+                        label = city;
+                    }
+                }
+            } catch (Throwable ignored) {
+                // offline geocoder: the hero says «موقعك الحالي» and the times still compute
+            }
+            final String place = label;
+            if (place.isEmpty()) {
+                return;
+            }
+            runOnUiThread(() -> {
+                prayerPlace = place;
+                if (prayerHero != null) {
+                    ((TextView) prayerHero.findViewById(R.id.hero_place)).setText(place);
+                }
+            });
+        }).start();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_PRAYER_LOCATION) {
+            return;
+        }
+        for (int result : grantResults) {
+            if (result == PackageManager.PERMISSION_GRANTED) {
+                resolvePrayerLocation();
+                return;
+            }
+        }
+        // refused: the hero keeps the fallback coordinates rather than showing nothing
+    }
+
+    /** «١١:٥٦ ص», the way the design prints a time. */
+    private String clock(int minutesFromMidnight) {
+        int hour = (minutesFromMidnight / 60) % 24;
+        int minute = minutesFromMidnight % 60;
+        int shown = hour % 12;
+        if (shown == 0) {
+            shown = 12;
+        }
+        return arabic(shown) + ":" + padded(minute) + (hour < 12 ? " ص" : " م");
+    }
+
+    /** Two digits, Arabic-Indic, for the countdown. */
+    private String padded(long value) {
+        long v = Math.max(0L, value);
+        String digits = v < 10 ? "0" + v : String.valueOf(v);
+        StringBuilder out = new StringBuilder(digits.length());
+        for (int i = 0; i < digits.length(); i++) {
+            char c = digits.charAt(i);
+            out.append(c >= '0' && c <= '9' ? (char) ('\u0660' + (c - '0')) : c);
+        }
+        return out.toString();
+    }
 }
 
 /** Page-level callbacks: an ayah was tapped, or the footer asked for another page. */

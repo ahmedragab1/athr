@@ -6,6 +6,11 @@
          tafsirs never touch the network -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- the prayer times are computed for where the phone is; nothing about the place is
+         stored or sent anywhere, and the block falls back to Cairo when location is off -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

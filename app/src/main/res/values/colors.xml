@@ -43,4 +43,10 @@
     <color name="sage_dim">#758C84</color>
     <color name="gold_accent">#C9A24B</color>
     <color name="gold_bright">#D6B25E</color>
+    <!-- the prayer hero on the home screen: a scrim over whatever artwork is dropped in,
+         so cream type keeps its contrast on any picture -->
+    <color name="hero_scrim">#8C061009</color>
+    <color name="hero_line">#66E8D9A8</color>
+    <color name="hero_fallback_top">#123B32</color>
+    <color name="hero_fallback_bottom">#07160F</color>
 </resources>
