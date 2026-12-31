@@ -94,7 +94,7 @@ public class AdhanService extends Service {
         }
         PendingIntent content = PendingIntent.getActivity(this, 0, open, flags);
         return new NotificationCompat.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_prayer_fajr)
+                .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("الأذان")
                 .setContentText("حان الآن وقت صلاة " + PrayerTimes.NAMES[prayer])
                 .setContentIntent(content)
