@@ -770,7 +770,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private MediaPlayer adhanPreview;
     /** Downloads in flight, by source key, so a row cannot start twice. */
     private final Map<String, AdhanDownload> adhanDownloads = new HashMap<>();
-    private final Map<String, TextView> adhanProgressLabels = new HashMap<>();
+    private final Map<String, ImageView> adhanProgressLabels = new HashMap<>();
+    /** The source currently being listened to, so a second tap on play stops it. */
+    private String adhanPlayingKey;
     private final Map<String, ProgressBar> adhanProgressBars = new HashMap<>();
 
     private void showSettings() {
@@ -783,23 +785,20 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     }
 
     /**
-     * The adhan block. The app ships no recording of its own, so the block is honest about
-     * what it has: with an empty folder it says so and points at the folder, instead of
-     * offering a switch that would sound nothing.
+     * The adhan block: a switch and the list of muezzins. Nothing else. The list is where a
+     * muezzin is chosen, heard and downloaded, so the block does not repeat any of it.
      */
     private void buildAdhanBlock(LinearLayout content) {
         final float density = getResources().getDisplayMetrics().density;
         final int cream = ResourcesCompat.getColor(getResources(), R.color.cream, null);
-        final int sage = ResourcesCompat.getColor(getResources(), R.color.sage, null);
         final int gold = ResourcesCompat.getColor(getResources(), R.color.gold_bright, null);
         final int cardColor = ResourcesCompat.getColor(getResources(), R.color.card, null);
 
         com.google.android.material.card.MaterialCardView card =
                 new com.google.android.material.card.MaterialCardView(this);
         card.setCardBackgroundColor(cardColor);
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        card.setLayoutParams(cardParams);
+        card.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(16 * density);
@@ -814,7 +813,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         heading.setTypeface(null, Typeface.BOLD);
         box.addView(heading);
 
-        // the switch that turns it on
         SwitchCompat enable = new SwitchCompat(this);
         enable.setText("تشغيل الأذان عند دخول الوقت");
         enable.setTextColor(cream);
@@ -826,33 +824,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         enable.setLayoutParams(switchParams);
         box.addView(enable);
 
-        TextView folderNote = new TextView(this);
-        folderNote.setTextColor(sage);
-        folderNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        noteParams.topMargin = Math.round(8 * density);
-        folderNote.setLayoutParams(noteParams);
-        box.addView(folderNote);
+        addMuezzinRow(box);
 
-        final Runnable refresh = new Runnable() {
-            @Override
-            public void run() {
-                List<File> files = AdhanPrefs.recordings(MainActivity.this);
-                folderNote.setText("لا يوجد تسجيل داخل التطبيق. كل مؤذن في القائمة "
-                        + "يُنزَّل مرة واحدة عند اختياره ويبقى على الجهاز. وملفاتك الخاصة تظهر "
-                        + "معها إذا وضعتها في "
-                        + AdhanPrefs.folder(MainActivity.this).getAbsolutePath()
-                        + (files.isEmpty() ? "" : " — وفيها الآن " + arabic(files.size()) + "."));
-            }
-        };
-        refresh.run();
-
-        // muezzin rows: one for the five prayers, one for Fajr alone
-        addMuezzinRow(box, "المؤذن", PrayerTimes.DHUHR, refresh);
-        addMuezzinRow(box, "مؤذن الفجر", PrayerTimes.FAJR, refresh);
-
-        // which prayers sound
         TextView which = new TextView(this);
         which.setText("أي الصلوات تُسمَع");
         which.setTextColor(gold);
@@ -876,35 +849,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             box.addView(row);
         }
 
-        // preview, so a choice is heard before it is relied on
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        actionsParams.topMargin = Math.round(12 * density);
-        actions.setLayoutParams(actionsParams);
-        box.addView(actions);
-
-        TextView preview = new TextView(this);
-        preview.setText("تجربة الصوت");
-        preview.setTextColor(gold);
-        preview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        preview.setTypeface(null, Typeface.BOLD);
-        preview.setPadding(0, Math.round(8 * density), Math.round(18 * density),
-                Math.round(8 * density));
-        actions.addView(preview);
-
-        TextView stop = new TextView(this);
-        stop.setText("إيقاف");
-        stop.setTextColor(sage);
-        stop.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        stop.setPadding(0, Math.round(8 * density), 0, Math.round(8 * density));
-        actions.addView(stop);
-
-        preview.setOnClickListener(v -> previewAdhan(PrayerTimes.DHUHR));
-        stop.setOnClickListener(v -> stopAdhanPreview());
-
-        // what the phone will actually do with the alarm
         TextView exactNote = new TextView(this);
         exactNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         LinearLayout.LayoutParams exactParams = new LinearLayout.LayoutParams(
@@ -912,7 +856,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         exactParams.topMargin = Math.round(10 * density);
         exactNote.setLayoutParams(exactParams);
         if (AdhanScheduler.canScheduleExact(this)) {
-            exactNote.setTextColor(sage);
+            exactNote.setTextColor(ResourcesCompat.getColor(getResources(), R.color.sage, null));
             exactNote.setText("التنبيه الدقيق مسموح: يشتغل الأذان في وقته تماما ولو كان "
                     + "التطبيق مقفولا.");
         } else {
@@ -940,9 +884,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
                             REQ_NOTIFICATIONS);
                 }
-                if (AdhanPrefs.recordings(this).isEmpty()) {
-                    toast("الأذان مفعّل، لكن لا يوجد ملف صوتي بعد");
-                }
                 AdhanScheduler.reschedule(this);
             } else {
                 AdhanScheduler.cancel(this);
@@ -951,84 +892,103 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         });
     }
 
-    /** One line in the adhan block: what it is set to, and a tap to change it. */
-    private void addMuezzinRow(LinearLayout box, String label, final int prayer,
-                               final Runnable refresh) {
-        float density = getResources().getDisplayMetrics().density;
+    /** The one line that opens the muezzin list, and shows who is chosen. */
+    private void addMuezzinRow(LinearLayout box) {
+        final float density = getResources().getDisplayMetrics().density;
+        final TextView value = new TextView(this);
+        final Runnable refresh = () -> {
+            String name = AdhanPrefs.recordingName(this, PrayerTimes.DHUHR);
+            value.setText(name.isEmpty() ? "لم يُختر بعد" : name);
+        };
+
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.topMargin = Math.round(10 * density);
+        params.topMargin = Math.round(8 * density);
         row.setLayoutParams(params);
-        row.setPadding(0, Math.round(8 * density), 0, Math.round(8 * density));
+        row.setPadding(0, Math.round(10 * density), 0, Math.round(10 * density));
 
-        TextView name = new TextView(this);
-        name.setText(label);
-        name.setTextColor(ResourcesCompat.getColor(getResources(), R.color.cream, null));
-        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        row.addView(name);
+        TextView label = new TextView(this);
+        label.setText("المؤذن");
+        label.setTextColor(ResourcesCompat.getColor(getResources(), R.color.cream, null));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        row.addView(label);
 
-        TextView value = new TextView(this);
-        String chosen = AdhanPrefs.recordingName(this, prayer);
-        value.setText(chosen.isEmpty() ? "لا يوجد ملف بعد" : chosen);
         value.setTextColor(ResourcesCompat.getColor(getResources(), R.color.gold_bright, null));
         value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         value.setGravity(Gravity.END);
-        LinearLayout.LayoutParams valueParams = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        value.setLayoutParams(valueParams);
+        value.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(value);
+        refresh.run();
 
-        row.setOnClickListener(v -> showMuezzinPicker(prayer, refresh));
+        row.setOnClickListener(v -> showMuezzinPicker(refresh));
         box.addView(row);
     }
 
     /**
-     * The picker. It lists the one recording bundled in the app, then the catalog of
-     * recordings that can be fetched, then any file the user put in the app's adhan folder.
-     * Nothing is hidden and nothing is faked: an entry that has not been downloaded says so
-     * and offers the download, and an entry that has been says it is on the phone.
+     * The muezzin list: a row per recording with a play control to hear it and a download
+     * control to keep it. A tap on the row itself chooses that muezzin.
      */
-    private void showMuezzinPicker(final int prayer, final Runnable refresh) {
+    private void showMuezzinPicker(final Runnable refresh) {
         final BottomSheetDialog dialog = new BottomSheetDialog(this);
         View sheet = LayoutInflater.from(this).inflate(R.layout.dialog_reciters, null);
         dialog.setContentView(sheet);
-        ((TextView) sheet.findViewById(R.id.reciter_title)).setText(
-                prayer == PrayerTimes.FAJR ? "مؤذن الفجر" : "المؤذن");
-        ((TextView) sheet.findViewById(R.id.reciter_subtitle)).setText(
-                "التسجيلات لمالكيها. يُنزَّل التسجيل مرة واحدة ويبقى على الجهاز.");
+        ((TextView) sheet.findViewById(R.id.reciter_title)).setText("المؤذن");
+        sheet.findViewById(R.id.reciter_subtitle).setVisibility(View.GONE);
         final LinearLayout list = sheet.findViewById(R.id.reciter_list);
-        renderAdhanList(list, prayer, refresh);
+
+        int screen = getResources().getDisplayMetrics().heightPixels;
+        View scroll = (View) list.getParent();
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(screen * 0.62f)));
+
+        dialog.setOnShowListener(d -> {
+            View bottomSheet = dialog.findViewById(
+                    com.google.android.material.R.id.design_bottom_sheet);
+            if (bottomSheet != null) {
+                BottomSheetBehavior<View> behavior = BottomSheetBehavior.from(bottomSheet);
+                behavior.setDraggable(false);
+                behavior.setSkipCollapsed(true);
+                behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+                bottomSheet.getLayoutParams().height =
+                        Math.round(getResources().getDisplayMetrics().heightPixels * 0.72f);
+            }
+        });
+        dialog.setOnDismissListener(d -> stopAdhanPreview());
+        renderAdhanList(list, refresh, dialog);
         dialog.show();
     }
 
-    /** Rebuilds the picker's list from the current state of the phone. */
-    private void renderAdhanList(final LinearLayout list, final int prayer,
-                                 final Runnable refresh) {
+    /** Rebuilds the list from the current state of the phone. */
+    private void renderAdhanList(final LinearLayout list, final Runnable refresh,
+                                 final BottomSheetDialog dialog) {
         list.removeAllViews();
         adhanProgressLabels.clear();
         adhanProgressBars.clear();
         float density = getResources().getDisplayMetrics().density;
         int ink = ResourcesCompat.getColor(getResources(), R.color.ink, null);
         int muted = ResourcesCompat.getColor(getResources(), R.color.muted, null);
-        int gold = ResourcesCompat.getColor(getResources(), R.color.gold_bright, null);
         int green = ResourcesCompat.getColor(getResources(), R.color.green_dark, null);
-        AdhanSource chosen = AdhanPrefs.recordingFor(this, prayer);
+        AdhanSource chosen = AdhanPrefs.recordingFor(this, PrayerTimes.DHUHR);
 
         for (final AdhanSource source : AdhanSource.all(this)) {
             final boolean selected = chosen != null && chosen.key.equals(source.key);
+
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, Math.round(9 * density), 0, Math.round(9 * density));
+            row.setPadding(Math.round(4 * density), Math.round(8 * density),
+                    Math.round(4 * density), Math.round(8 * density));
+            row.setBackgroundColor(ResourcesCompat.getColor(getResources(),
+                    selected ? R.color.paper : R.color.paper, null));
 
             LinearLayout column = new LinearLayout(this);
             column.setOrientation(LinearLayout.VERTICAL);
             column.setLayoutParams(new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
             TextView name = new TextView(this);
             name.setText(selected ? "✓ " + source.name : source.name);
             name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
@@ -1037,7 +997,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 name.setTypeface(Typeface.DEFAULT_BOLD);
             }
             column.addView(name);
-
             TextView meta = new TextView(this);
             meta.setText(adhanMeta(source));
             meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
@@ -1045,31 +1004,50 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             column.addView(meta);
             row.addView(column);
 
+            // listen: streams it when it has not been downloaded, plays the copy when it has
+            final ImageView play = new ImageView(this);
+            play.setImageResource(R.drawable.ic_play);
+            play.setColorFilter(green);
+            play.setPadding(Math.round(10 * density), Math.round(10 * density),
+                    Math.round(10 * density), Math.round(10 * density));
+            play.setLayoutParams(new LinearLayout.LayoutParams(Math.round(44 * density),
+                    Math.round(44 * density)));
+            play.setOnClickListener(v -> {
+                if (adhanPlayingKey != null && adhanPlayingKey.equals(source.key)) {
+                    stopAdhanPreview();
+                    play.setImageResource(R.drawable.ic_play);
+                } else {
+                    previewAdhanSource(source, play);
+                }
+            });
+            row.addView(play);
+
             ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
             bar.setMax(100);
             bar.setVisibility(View.GONE);
             LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
-                    Math.round(64 * density), Math.round(6 * density));
-            barParams.setMarginEnd(Math.round(8 * density));
+                    Math.round(56 * density), Math.round(6 * density));
+            barParams.setMarginEnd(Math.round(6 * density));
             bar.setLayoutParams(barParams);
             row.addView(bar);
 
-            TextView action = new TextView(this);
-            action.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            if (source.embedded) {
-                action.setText("مضمّن");
-                action.setTextColor(muted);
-            } else if (source.downloadable()) {
-                action.setText("تنزيل");
-                action.setTextColor(gold);
-                action.setTypeface(Typeface.DEFAULT_BOLD);
-                action.setOnClickListener(v -> startAdhanDownload(source, list, prayer, refresh));
+            // download, then delete
+            final ImageView action = new ImageView(this);
+            action.setPadding(Math.round(10 * density), Math.round(10 * density),
+                    Math.round(10 * density), Math.round(10 * density));
+            action.setLayoutParams(new LinearLayout.LayoutParams(Math.round(44 * density),
+                    Math.round(44 * density)));
+            if (source.downloadable()) {
+                action.setImageResource(R.drawable.ic_adhan_download);
+                action.setColorFilter(muted);
+                action.setOnClickListener(v -> startAdhanDownload(source, list, refresh, dialog));
             } else if (source.key.startsWith("user:")) {
-                action.setText("ملفك");
-                action.setTextColor(muted);
+                action.setImageResource(R.drawable.ic_adhan_download);
+                action.setColorFilter(muted);
+                action.setVisibility(View.INVISIBLE);
             } else {
-                action.setText("حذف");
-                action.setTextColor(muted);
+                action.setImageResource(R.drawable.ic_adhan_delete);
+                action.setColorFilter(muted);
                 action.setOnClickListener(v -> {
                     stopAdhanPreview();
                     if (source.file != null && source.file.delete()) {
@@ -1077,38 +1055,36 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     } else {
                         toast("تعذّر حذف الملف");
                     }
-                    renderAdhanList(list, prayer, refresh);
+                    renderAdhanList(list, refresh, dialog);
                 });
             }
-            action.setPadding(Math.round(6 * density), 0, 0, 0);
             row.addView(action);
+            adhanProgressLabels.put(source.key, action);
+            adhanProgressBars.put(source.key, bar);
 
             row.setOnClickListener(v -> {
                 if (source.ready()) {
-                    AdhanPrefs.setRecording(MainActivity.this, prayer, source.key);
+                    AdhanPrefs.setRecording(MainActivity.this, PrayerTimes.DHUHR, source.key);
                     AdhanScheduler.reschedule(MainActivity.this);
                     refresh.run();
-                    previewAdhan(prayer);
-                    renderAdhanList(list, prayer, refresh);
+                    stopAdhanPreview();
+                    dialog.dismiss();
                 } else if (source.downloadable()) {
-                    startAdhanDownload(source, list, prayer, refresh);
+                    startAdhanDownload(source, list, refresh, dialog);
                 }
             });
             list.addView(row);
-            adhanProgressLabels.put(source.key, action);
-            adhanProgressBars.put(source.key, bar);
         }
 
         TextView note = new TextView(this);
-        note.setText("وملفاتك الخاصة تظهر في آخر القائمة: ضعها في "
-                + AdhanPrefs.folder(this).getAbsolutePath());
+        note.setText("وملفاتك الخاصة تظهر في آخر القائمة");
         note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         note.setTextColor(muted);
-        note.setPadding(0, Math.round(12 * density), 0, 0);
+        note.setPadding(0, Math.round(10 * density), 0, 0);
         list.addView(note);
     }
 
-    /** The second line of a picker row: how long it is, how big, and where it stands. */
+    /** The second line of a row: how long it is, how big, and whether it is on the phone. */
     private String adhanMeta(AdhanSource source) {
         StringBuilder text = new StringBuilder();
         if (source.seconds > 0) {
@@ -1121,14 +1097,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             text.append(sizeText(source.bytes));
         }
         String state;
-        if (source.embedded) {
-            state = "داخل التطبيق، يعمل بلا إنترنت";
-        } else if (source.ready() && source.key.startsWith("user:")) {
+        if (source.ready() && source.key.startsWith("user:")) {
             state = "ملف على الجهاز";
         } else if (source.ready()) {
-            state = "منزَّل على الجهاز";
+            state = "منزَّل";
         } else {
-            state = "يحتاج تنزيلا مرة واحدة";
+            state = "غير منزَّل";
         }
         if (text.length() > 0) {
             text.append(" · ");
@@ -1143,22 +1117,21 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     }
 
     private void startAdhanDownload(final AdhanSource source, final LinearLayout list,
-                                    final int prayer, final Runnable refresh) {
+                                    final Runnable refresh, final BottomSheetDialog dialog) {
         if (adhanDownloads.containsKey(source.key)) {
             return;
         }
         ProgressBar bar = adhanProgressBars.get(source.key);
-        TextView label = adhanProgressLabels.get(source.key);
+        ImageView label = adhanProgressLabels.get(source.key);
         if (bar != null) {
             bar.setVisibility(View.VISIBLE);
             bar.setProgress(0);
         }
         if (label != null) {
-            label.setText("٠٪");
-            label.setTextColor(ResourcesCompat.getColor(getResources(), R.color.sage, null));
             label.setOnClickListener(null);
+            label.setAlpha(0.4f);
         }
-        AdhanDownload download = new AdhanDownload(source, list, prayer, refresh);
+        AdhanDownload download = new AdhanDownload(source, list, refresh, dialog);
         adhanDownloads.put(source.key, download);
         download.start();
     }
@@ -1168,15 +1141,16 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
         private final AdhanSource source;
         private final LinearLayout list;
-        private final int prayer;
         private final Runnable refresh;
+        private final BottomSheetDialog dialog;
 
-        AdhanDownload(AdhanSource source, LinearLayout list, int prayer, Runnable refresh) {
+        AdhanDownload(AdhanSource source, LinearLayout list, Runnable refresh,
+                      BottomSheetDialog dialog) {
             super("adhan-download");
             this.source = source;
             this.list = list;
-            this.prayer = prayer;
             this.refresh = refresh;
+            this.dialog = dialog;
         }
 
         @Override
@@ -1242,12 +1216,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             int percent = total > 0 ? (int) Math.min(100, done * 100 / total) : 0;
             runOnUiThread(() -> {
                 ProgressBar bar = adhanProgressBars.get(source.key);
-                TextView label = adhanProgressLabels.get(source.key);
                 if (bar != null) {
                     bar.setProgress(percent);
-                }
-                if (label != null) {
-                    label.setText(arabic(percent) + "٪");
                 }
             });
         }
@@ -1260,41 +1230,67 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 }
                 if (complete) {
                     toast("تم تنزيل " + source.name);
-                }
-                renderAdhanList(list, prayer, refresh);
-                if (complete) {
-                    AdhanPrefs.setRecording(MainActivity.this, prayer, source.key);
+                    AdhanPrefs.setRecording(MainActivity.this, PrayerTimes.DHUHR, source.key);
                     AdhanScheduler.reschedule(MainActivity.this);
                     refresh.run();
+                }
+                if (dialog.isShowing()) {
+                    renderAdhanList(list, refresh, dialog);
                 }
             });
         }
     }
 
-    private void previewAdhan(int prayer) {
+    /** Plays one source: the file on the phone, or the stream when it has not been saved. */
+    private void previewAdhanSource(AdhanSource source, ImageView play) {
         stopAdhanPreview();
-        AdhanSource source = AdhanPrefs.recordingFor(this, prayer);
-        if (source == null) {
-            toast("لا يوجد تسجيل بعد");
-            return;
-        }
         try {
             adhanPreview = new MediaPlayer();
             adhanPreview.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build());
-            AdhanSource.applyTo(adhanPreview, this, source);
-            adhanPreview.setOnCompletionListener(mp -> stopAdhanPreview());
-            adhanPreview.prepare();
-            adhanPreview.start();
+            if (source.ready()) {
+                AdhanSource.applyTo(adhanPreview, this, source);
+            } else if (source.url != null && !source.url.isEmpty()) {
+                adhanPreview.setDataSource(source.url);
+            } else {
+                toast("لا يمكن تشغيل هذا الملف");
+                stopAdhanPreview();
+                return;
+            }
+            adhanPlayingKey = source.key;
+            play.setImageResource(R.drawable.ic_pause);
+            adhanPreview.setOnCompletionListener(mp -> {
+                stopAdhanPreview();
+                play.setImageResource(R.drawable.ic_play);
+            });
+            adhanPreview.setOnErrorListener((mp, what, extra) -> {
+                toast("تعذّر تشغيل التسجيل");
+                stopAdhanPreview();
+                play.setImageResource(R.drawable.ic_play);
+                return true;
+            });
+            adhanPreview.prepareAsync();
+            adhanPreview.setOnPreparedListener(MediaPlayer::start);
         } catch (Throwable ignored) {
             toast("تعذّر تشغيل التسجيل");
             stopAdhanPreview();
+            play.setImageResource(R.drawable.ic_play);
         }
     }
 
+    private void previewAdhan(int prayer) {
+        AdhanSource source = AdhanPrefs.recordingFor(this, prayer);
+        if (source == null) {
+            toast("لا يوجد تسجيل بعد");
+            return;
+        }
+        previewAdhanSource(source, new ImageView(this));
+    }
+
     private void stopAdhanPreview() {
+        adhanPlayingKey = null;
         if (adhanPreview != null) {
             try {
                 adhanPreview.stop();

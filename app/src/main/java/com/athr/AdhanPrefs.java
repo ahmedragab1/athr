@@ -84,10 +84,13 @@ public final class AdhanPrefs {
         return found;
     }
 
-    /** The recording chosen for a prayer, or the first one that can play, or null. */
+    /**
+     * The recording chosen for the adhan. One muezzin serves every prayer, including Fajr,
+     * so the prayer index no longer picks a different key; it is kept for the callers that
+     * still pass one.
+     */
     static AdhanSource recordingFor(Context context, int prayerIndex) {
-        String key = prefs(context).getString(
-                prayerIndex == PrayerTimes.FAJR ? KEY_FAJR_MUEZZIN : KEY_MUEZZIN, "");
+        String key = prefs(context).getString(KEY_MUEZZIN, "");
         AdhanSource chosen = AdhanSource.resolve(context, key);
         return chosen != null ? chosen : AdhanSource.firstReady(context);
     }
@@ -99,9 +102,7 @@ public final class AdhanPrefs {
 
     /** Stores the key of the chosen source, as AdhanSource hands it out. */
     static void setRecording(Context context, int prayerIndex, String key) {
-        prefs(context).edit().putString(
-                prayerIndex == PrayerTimes.FAJR ? KEY_FAJR_MUEZZIN : KEY_MUEZZIN, key)
-                .apply();
+        prefs(context).edit().putString(KEY_MUEZZIN, key).apply();
     }
 
     static double latitude(Context context) {
