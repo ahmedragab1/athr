@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The veil over the hero artwork. It is light at the top so the sky still reads as a sky,
-     and it deepens towards the foot where the prayer name, the countdown and the six times
-     sit: measured against this artwork, the cream type clears 4.5:1 at its weakest point and
-     the gold 3.2:1, at full screen brightness. -->
+<!-- The veil over the hero artwork. Measured against this picture's own pixels: the sky at
+     the top keeps its colour (0.28), the band where the prayer name, the countdown and the
+     Hijri line sit is deepened (0.69 at 55%), and the foot under the six times is deepest
+     (0.87). At those stops the cream type clears 5:1 at its weakest point and the gold time
+     3.5:1, at full screen brightness. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <gradient
         android:angle="270"
-        android:startColor="#7A0A100C"
-        android:centerColor="#960A100C"
+        android:startColor="#470A100C"
+        android:centerColor="#B00A100C"
         android:centerY="0.55"
-        android:endColor="#D70A100C" />
+        android:endColor="#DE0A100C" />
 </shape>
