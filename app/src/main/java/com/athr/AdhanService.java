@@ -6,6 +6,9 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.os.Build;
@@ -14,6 +17,7 @@ import android.os.IBinder;
 import android.os.Looper;
 
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.res.ResourcesCompat;
 
 
 /**
@@ -94,13 +98,37 @@ public class AdhanService extends Service {
         }
         PendingIntent content = PendingIntent.getActivity(this, 0, open, flags);
         return new NotificationCompat.Builder(this, CHANNEL)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_athr)
+                .setLargeIcon(largeIcon())
                 .setContentTitle("الأذان")
                 .setContentText("حان الآن وقت صلاة " + PrayerTimes.NAMES[prayer])
                 .setContentIntent(content)
                 .setOngoing(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .build();
+    }
+
+    /**
+     * The launcher icon as a bitmap for the notification's large icon, so the notification
+     * carries the app's own art where there is room for colour, while the status bar gets the
+     * flat arch that a small icon needs.
+     */
+    private Bitmap largeIcon() {
+        try {
+            Drawable drawable = ResourcesCompat.getDrawable(getResources(), R.mipmap.ic_launcher,
+                    getTheme());
+            if (drawable == null) {
+                return null;
+            }
+            int size = drawable.getIntrinsicWidth() > 0 ? drawable.getIntrinsicWidth() : 192;
+            Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bitmap);
+            drawable.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
+            drawable.draw(canvas);
+            return bitmap;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     @Override

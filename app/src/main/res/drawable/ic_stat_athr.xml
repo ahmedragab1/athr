@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's arch, reduced to what reads at 24dp: a mihrab outline, nothing inside it.
+     White on transparent, because the status bar tints a small icon to a single colour.
+     The coloured launcher icon goes in as the notification's large icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M3.2,21.6 L3.2,9.6 L12,1.4 L20.8,9.6 L20.8,21.6 L16.4,21.6 L16.4,11.6 L12,6.2 L7.6,11.6 L7.6,21.6 Z" />
+</vector>
