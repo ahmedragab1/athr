@@ -15,7 +15,6 @@ import android.os.Looper;
 
 import androidx.core.app.NotificationCompat;
 
-import java.io.File;
 
 /**
  * Plays the chosen recording at the prayer's time, as a foreground service so the phone does
@@ -52,8 +51,8 @@ public class AdhanService extends Service {
                 ? PrayerTimes.DHUHR
                 : intent.getIntExtra(EXTRA_PRAYER, PrayerTimes.DHUHR);
         startForeground(NOTIFICATION_ID, notification(prayer));
-        File file = AdhanPrefs.recordingFor(this, prayer);
-        if (file == null) {
+        AdhanSource source = AdhanPrefs.recordingFor(this, prayer);
+        if (source == null) {
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -63,7 +62,7 @@ public class AdhanService extends Service {
                     .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build());
-            player.setDataSource(file.getAbsolutePath());
+            AdhanSource.applyTo(player, this, source);
             player.setOnPreparedListener(MediaPlayer::start);
             player.setOnCompletionListener(mp -> stopSelf());
             player.setOnErrorListener((mp, what, extra) -> {

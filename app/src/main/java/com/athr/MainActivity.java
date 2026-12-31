@@ -767,6 +767,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
     private static final int REQ_NOTIFICATIONS = 4714;
     private MediaPlayer adhanPreview;
+    /** Downloads in flight, by source key, so a row cannot start twice. */
+    private final Map<String, AdhanDownload> adhanDownloads = new HashMap<>();
+    private final Map<String, TextView> adhanProgressLabels = new HashMap<>();
+    private final Map<String, ProgressBar> adhanProgressBars = new HashMap<>();
 
     private void showSettings() {
         exitFullScreen();
@@ -834,14 +838,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             @Override
             public void run() {
                 List<File> files = AdhanPrefs.recordings(MainActivity.this);
-                if (files.isEmpty()) {
-                    folderNote.setText("لا يوجد ملف صوتي بعد. ضع ملف الأذان (mp3 أو m4a أو ogg "
-                            + "أو wav) في هذا المجلد ثم افتح الإعدادات مرة أخرى:\n"
-                            + AdhanPrefs.folder(MainActivity.this).getAbsolutePath());
-                } else {
-                    folderNote.setText("الملفات في " + AdhanPrefs.folder(MainActivity.this)
-                            .getAbsolutePath());
-                }
+                folderNote.setText("تسجيل واحد داخل التطبيق يعمل بلا إنترنت، والباقي "
+                        + "يُنزَّل مرة واحدة عند اختياره. وملفاتك الخاصة تظهر معها إذا وضعتها في "
+                        + AdhanPrefs.folder(MainActivity.this).getAbsolutePath()
+                        + (files.isEmpty() ? "" : " — وفيها الآن " + arabic(files.size()) + "."));
             }
         };
         refresh.run();
@@ -983,59 +983,297 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         box.addView(row);
     }
 
-    /** Lists the recordings found on the phone; nothing to list is said, not hidden. */
+    /**
+     * The picker. It lists the one recording bundled in the app, then the catalog of
+     * recordings that can be fetched, then any file the user put in the app's adhan folder.
+     * Nothing is hidden and nothing is faked: an entry that has not been downloaded says so
+     * and offers the download, and an entry that has been says it is on the phone.
+     */
     private void showMuezzinPicker(final int prayer, final Runnable refresh) {
-        final List<File> files = AdhanPrefs.recordings(this);
+        final BottomSheetDialog dialog = new BottomSheetDialog(this);
         View sheet = LayoutInflater.from(this).inflate(R.layout.dialog_reciters, null);
-        BottomSheetDialog dialog = new BottomSheetDialog(this);
         dialog.setContentView(sheet);
         ((TextView) sheet.findViewById(R.id.reciter_title)).setText(
                 prayer == PrayerTimes.FAJR ? "مؤذن الفجر" : "المؤذن");
         ((TextView) sheet.findViewById(R.id.reciter_subtitle)).setText(
-                "تُشغَّل من ملفات صوتية على الجهاز، ولا يُضمّن التطبيق أي تسجيل");
-        LinearLayout list = sheet.findViewById(R.id.reciter_list);
+                "التسجيلات لمالكيها. يُنزَّل التسجيل مرة واحدة ويبقى على الجهاز.");
+        final LinearLayout list = sheet.findViewById(R.id.reciter_list);
+        renderAdhanList(list, prayer, refresh);
+        dialog.show();
+    }
+
+    /** Rebuilds the picker's list from the current state of the phone. */
+    private void renderAdhanList(final LinearLayout list, final int prayer,
+                                 final Runnable refresh) {
+        list.removeAllViews();
+        adhanProgressLabels.clear();
+        adhanProgressBars.clear();
         float density = getResources().getDisplayMetrics().density;
         int ink = ResourcesCompat.getColor(getResources(), R.color.ink, null);
+        int muted = ResourcesCompat.getColor(getResources(), R.color.muted, null);
+        int gold = ResourcesCompat.getColor(getResources(), R.color.gold_bright, null);
         int green = ResourcesCompat.getColor(getResources(), R.color.green_dark, null);
+        AdhanSource chosen = AdhanPrefs.recordingFor(this, prayer);
 
-        if (files.isEmpty()) {
-            TextView empty = new TextView(this);
-            empty.setText("لا يوجد ملف صوتي بعد. ضع ملفات الأذان في مجلد التطبيق ثم افتح "
-                    + "الإعدادات من جديد.");
-            empty.setTextColor(ink);
-            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-            empty.setPadding(0, Math.round(8 * density), 0, Math.round(8 * density));
-            list.addView(empty);
-        }
-        String current = AdhanPrefs.recordingName(this, prayer);
-        for (final File file : files) {
-            TextView row = new TextView(this);
-            row.setText(file.getName());
-            row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-            row.setPadding(Math.round(4 * density), Math.round(12 * density),
-                    Math.round(4 * density), Math.round(12 * density));
-            boolean chosen = file.getName().equals(current);
-            row.setTextColor(chosen ? green : ink);
-            if (chosen) {
-                row.setTypeface(Typeface.DEFAULT_BOLD);
+        for (final AdhanSource source : AdhanSource.all(this)) {
+            final boolean selected = chosen != null && chosen.key.equals(source.key);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Math.round(9 * density), 0, Math.round(9 * density));
+
+            LinearLayout column = new LinearLayout(this);
+            column.setOrientation(LinearLayout.VERTICAL);
+            column.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView name = new TextView(this);
+            name.setText(selected ? "✓ " + source.name : source.name);
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            name.setTextColor(selected ? green : ink);
+            if (selected) {
+                name.setTypeface(Typeface.DEFAULT_BOLD);
             }
+            column.addView(name);
+
+            TextView meta = new TextView(this);
+            meta.setText(adhanMeta(source));
+            meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            meta.setTextColor(muted);
+            column.addView(meta);
+            row.addView(column);
+
+            ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(100);
+            bar.setVisibility(View.GONE);
+            LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
+                    Math.round(64 * density), Math.round(6 * density));
+            barParams.setMarginEnd(Math.round(8 * density));
+            bar.setLayoutParams(barParams);
+            row.addView(bar);
+
+            TextView action = new TextView(this);
+            action.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            if (source.embedded) {
+                action.setText("مضمّن");
+                action.setTextColor(muted);
+            } else if (source.downloadable()) {
+                action.setText("تنزيل");
+                action.setTextColor(gold);
+                action.setTypeface(Typeface.DEFAULT_BOLD);
+                action.setOnClickListener(v -> startAdhanDownload(source, list, prayer, refresh));
+            } else if (source.key.startsWith("user:")) {
+                action.setText("ملفك");
+                action.setTextColor(muted);
+            } else {
+                action.setText("حذف");
+                action.setTextColor(muted);
+                action.setOnClickListener(v -> {
+                    stopAdhanPreview();
+                    if (source.file != null && source.file.delete()) {
+                        toast("حُذف " + source.name);
+                    } else {
+                        toast("تعذّر حذف الملف");
+                    }
+                    renderAdhanList(list, prayer, refresh);
+                });
+            }
+            action.setPadding(Math.round(6 * density), 0, 0, 0);
+            row.addView(action);
+
             row.setOnClickListener(v -> {
-                AdhanPrefs.setRecording(MainActivity.this, prayer, file.getName());
-                dialog.dismiss();
-                refresh.run();
-                AdhanScheduler.reschedule(MainActivity.this);
-                previewAdhan(prayer);
+                if (source.ready()) {
+                    AdhanPrefs.setRecording(MainActivity.this, prayer, source.key);
+                    AdhanScheduler.reschedule(MainActivity.this);
+                    refresh.run();
+                    previewAdhan(prayer);
+                    renderAdhanList(list, prayer, refresh);
+                } else if (source.downloadable()) {
+                    startAdhanDownload(source, list, prayer, refresh);
+                }
             });
             list.addView(row);
+            adhanProgressLabels.put(source.key, action);
+            adhanProgressBars.put(source.key, bar);
         }
-        dialog.show();
+
+        TextView note = new TextView(this);
+        note.setText("وملفاتك الخاصة تظهر في آخر القائمة: ضعها في "
+                + AdhanPrefs.folder(this).getAbsolutePath());
+        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        note.setTextColor(muted);
+        note.setPadding(0, Math.round(12 * density), 0, 0);
+        list.addView(note);
+    }
+
+    /** The second line of a picker row: how long it is, how big, and where it stands. */
+    private String adhanMeta(AdhanSource source) {
+        StringBuilder text = new StringBuilder();
+        if (source.seconds > 0) {
+            text.append(clockText(source.seconds));
+        }
+        if (source.bytes > 0) {
+            if (text.length() > 0) {
+                text.append(" · ");
+            }
+            text.append(sizeText(source.bytes));
+        }
+        String state;
+        if (source.embedded) {
+            state = "داخل التطبيق، يعمل بلا إنترنت";
+        } else if (source.ready() && source.key.startsWith("user:")) {
+            state = "ملف على الجهاز";
+        } else if (source.ready()) {
+            state = "منزَّل على الجهاز";
+        } else {
+            state = "يحتاج تنزيلا مرة واحدة";
+        }
+        if (text.length() > 0) {
+            text.append(" · ");
+        }
+        return text.append(state).toString();
+    }
+
+    private String clockText(int seconds) {
+        int minutes = seconds / 60;
+        int rest = seconds % 60;
+        return arabic(minutes) + ":" + (rest < 10 ? "٠" + arabic(rest) : arabic(rest));
+    }
+
+    private void startAdhanDownload(final AdhanSource source, final LinearLayout list,
+                                    final int prayer, final Runnable refresh) {
+        if (adhanDownloads.containsKey(source.key)) {
+            return;
+        }
+        ProgressBar bar = adhanProgressBars.get(source.key);
+        TextView label = adhanProgressLabels.get(source.key);
+        if (bar != null) {
+            bar.setVisibility(View.VISIBLE);
+            bar.setProgress(0);
+        }
+        if (label != null) {
+            label.setText("٠٪");
+            label.setTextColor(ResourcesCompat.getColor(getResources(), R.color.sage, null));
+            label.setOnClickListener(null);
+        }
+        AdhanDownload download = new AdhanDownload(source, list, prayer, refresh);
+        adhanDownloads.put(source.key, download);
+        download.start();
+    }
+
+    /** Fetches one recording once, keeps it, and leaves it selectable afterwards. */
+    private class AdhanDownload extends Thread {
+
+        private final AdhanSource source;
+        private final LinearLayout list;
+        private final int prayer;
+        private final Runnable refresh;
+
+        AdhanDownload(AdhanSource source, LinearLayout list, int prayer, Runnable refresh) {
+            super("adhan-download");
+            this.source = source;
+            this.list = list;
+            this.prayer = prayer;
+            this.refresh = refresh;
+        }
+
+        @Override
+        public void run() {
+            File target = source.file;
+            if (target == null) {
+                finish(false, "لا مكان للحفظ");
+                return;
+            }
+            File dir = target.getParentFile();
+            if (dir != null && !dir.exists() && !dir.mkdirs()) {
+                finish(false, "تعذّر إنشاء مجلد التنزيل");
+                return;
+            }
+            File temp = new File(dir, target.getName() + ".part");
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) new URL(source.url).openConnection();
+                connection.setInstanceFollowRedirects(true);
+                connection.setConnectTimeout(20000);
+                connection.setReadTimeout(30000);
+                connection.setRequestProperty("User-Agent", "Athr/1.0");
+                int code = connection.getResponseCode();
+                if (code != 200 && code != 206) {
+                    throw new IOException("HTTP " + code);
+                }
+                long total = source.bytes > 0 ? source.bytes : connection.getContentLength();
+                try (InputStream in = connection.getInputStream();
+                     OutputStream out = new FileOutputStream(temp)) {
+                    byte[] buffer = new byte[16384];
+                    long done = 0;
+                    long lastPost = 0;
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                        done += read;
+                        long now = System.currentTimeMillis();
+                        if (now - lastPost > 300) {
+                            lastPost = now;
+                            progress(done, total);
+                        }
+                    }
+                }
+                if (target.length() > 0 && !target.delete()) {
+                    throw new IOException("تعذّر استبدال الملف");
+                }
+                if (!temp.renameTo(target)) {
+                    throw new IOException("تعذّر حفظ الملف");
+                }
+                finish(true, null);
+            } catch (Exception e) {
+                Log.d(TAG, "adhan download " + source.key + ": " + e);
+                temp.delete();
+                finish(false, "تعذّر تنزيل " + source.name);
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
+            }
+        }
+
+        private void progress(long done, long total) {
+            int percent = total > 0 ? (int) Math.min(100, done * 100 / total) : 0;
+            runOnUiThread(() -> {
+                ProgressBar bar = adhanProgressBars.get(source.key);
+                TextView label = adhanProgressLabels.get(source.key);
+                if (bar != null) {
+                    bar.setProgress(percent);
+                }
+                if (label != null) {
+                    label.setText(arabic(percent) + "٪");
+                }
+            });
+        }
+
+        private void finish(boolean complete, String message) {
+            runOnUiThread(() -> {
+                adhanDownloads.remove(source.key);
+                if (message != null) {
+                    toast(message);
+                }
+                if (complete) {
+                    toast("تم تنزيل " + source.name);
+                }
+                renderAdhanList(list, prayer, refresh);
+                if (complete) {
+                    AdhanPrefs.setRecording(MainActivity.this, prayer, source.key);
+                    AdhanScheduler.reschedule(MainActivity.this);
+                    refresh.run();
+                }
+            });
+        }
     }
 
     private void previewAdhan(int prayer) {
         stopAdhanPreview();
-        File file = AdhanPrefs.recordingFor(this, prayer);
-        if (file == null) {
-            toast("لا يوجد ملف صوتي بعد");
+        AdhanSource source = AdhanPrefs.recordingFor(this, prayer);
+        if (source == null) {
+            toast("لا يوجد تسجيل بعد");
             return;
         }
         try {
@@ -1044,12 +1282,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build());
-            adhanPreview.setDataSource(file.getAbsolutePath());
+            AdhanSource.applyTo(adhanPreview, this, source);
             adhanPreview.setOnCompletionListener(mp -> stopAdhanPreview());
             adhanPreview.prepare();
             adhanPreview.start();
         } catch (Throwable ignored) {
-            toast("تعذّر تشغيل الملف");
+            toast("تعذّر تشغيل التسجيل");
             stopAdhanPreview();
         }
     }
@@ -5335,9 +5573,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         + "آخرهم سنة ١٣٥٣هـ، ولا يذكر المستودع رخصة للنصوص. وليس فيها شرح "
                         + "لصحيح مسلم ولا للنسائي: الأول يرقّم مسلماً بوحدات مدموجة لا بأرقام "
                         + "الأحاديث، والثاني حواشيه على الأبواب لا على الحديث نفسه.");
+        addAboutSection(content, "الأذان",
+                "التطبيق يضم تسجيلا واحدا مضمّنا، وبقية التسجيلات تُنزَّل من مصادرها عند "
+                        + "اختيارها وتُحفظ على الجهاز. التسجيلات ملك لأصحابها، ولو نُشر التطبيق "
+                        + "على متجر لاحقا احتاجت ترخيصا منهم.");
         addAboutSection(content, "ما لم يُبنَ بعد",
                 "التنقل بالجزء والحزب والصفحة، خريطة صفحات المصحف، الصوت والتزامن مع "
-                        + "التلاوة، أسباب النزول، معاني الكلمات، البحث، المواقيت، الإعدادات.");
+                        + "التلاوة، أسباب النزول، معاني الكلمات، البحث.");
 
         setScreen(view);
     }

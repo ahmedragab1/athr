@@ -84,29 +84,23 @@ public final class AdhanPrefs {
         return found;
     }
 
-    /** The recording chosen for a prayer, or the one recording there is, or null. */
-    static File recordingFor(Context context, int prayerIndex) {
-        String name = prefs(context).getString(
+    /** The recording chosen for a prayer, or the first one that can play, or null. */
+    static AdhanSource recordingFor(Context context, int prayerIndex) {
+        String key = prefs(context).getString(
                 prayerIndex == PrayerTimes.FAJR ? KEY_FAJR_MUEZZIN : KEY_MUEZZIN, "");
-        List<File> all = recordings(context);
-        if (name != null && !name.isEmpty()) {
-            for (File file : all) {
-                if (file.getName().equals(name)) {
-                    return file;
-                }
-            }
-        }
-        return all.isEmpty() ? null : all.get(0);
+        AdhanSource chosen = AdhanSource.resolve(context, key);
+        return chosen != null ? chosen : AdhanSource.firstReady(context);
     }
 
     static String recordingName(Context context, int prayerIndex) {
-        File file = recordingFor(context, prayerIndex);
-        return file == null ? "" : file.getName();
+        AdhanSource source = recordingFor(context, prayerIndex);
+        return source == null ? "" : source.name;
     }
 
-    static void setRecording(Context context, int prayerIndex, String fileName) {
+    /** Stores the key of the chosen source, as AdhanSource hands it out. */
+    static void setRecording(Context context, int prayerIndex, String key) {
         prefs(context).edit().putString(
-                prayerIndex == PrayerTimes.FAJR ? KEY_FAJR_MUEZZIN : KEY_MUEZZIN, fileName)
+                prayerIndex == PrayerTimes.FAJR ? KEY_FAJR_MUEZZIN : KEY_MUEZZIN, key)
                 .apply();
     }
 
