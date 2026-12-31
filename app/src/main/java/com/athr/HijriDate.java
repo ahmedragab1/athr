@@ -28,16 +28,12 @@ public final class HijriDate {
     /** Year, month (1-12) and day of the month in the Hijri calendar. */
     public static int[] of(long millis) {
         try {
-            android.icu.util.IslamicCalendar cal = new android.icu.util.IslamicCalendar(
-                    android.icu.util.TimeZone.getDefault(),
-                    android.icu.util.ULocale.forLanguageTag("ar"));
-            try {
-                cal.setCalendarType(
-                        android.icu.util.IslamicCalendar.CalendarType.ISLAMIC_UMALQURA);
-            } catch (Throwable ignored) {
-                // an ICU build without the Umm al-Qura type keeps its own Islamic calendar,
-                // which is still a real conversion and never a lookup of guessed months
-            }
+            // The documented way to ask Android's ICU for Umm al-Qura: the calendar keyword
+            // on the locale. This is a real conversion from the device's own calendar data.
+            android.icu.util.ULocale locale =
+                    new android.icu.util.ULocale("ar_SA@calendar=islamic-umalqura");
+            android.icu.util.Calendar cal = android.icu.util.Calendar.getInstance(
+                    android.icu.util.TimeZone.getDefault(), locale);
             cal.setTimeInMillis(millis);
             return new int[]{
                     cal.get(android.icu.util.Calendar.YEAR),
