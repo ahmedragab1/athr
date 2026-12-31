@@ -3,6 +3,7 @@ package com.athr;
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
 import android.media.MediaPlayer;
+import android.net.Uri;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -56,9 +57,11 @@ final class AdhanSource {
     final File file;
     /** The asset path of the bundled recording. Null for everything else. */
     final String asset;
+    /** The resource of the default adhan that ships in the APK, or 0. */
+    final int rawRes;
 
     private AdhanSource(String key, String name, String url, int seconds, long bytes,
-                        boolean embedded, File file, String asset) {
+                        boolean embedded, File file, String asset, int rawRes) {
         this.key = key;
         this.name = name;
         this.url = url;
@@ -67,11 +70,24 @@ final class AdhanSource {
         this.embedded = embedded;
         this.file = file;
         this.asset = asset;
+        this.rawRes = rawRes;
     }
+
+    /**
+     * The adhan that ships with the app. It is what sounds when the switch is on and nothing
+     * has been chosen or downloaded, so the feature works on a fresh install.
+     */
+    static AdhanSource bundled(Context context) {
+        return new AdhanSource(KEY_DEFAULT, "إسلام صبحي — الأذان الافتراضي", "", 173, 1403421L,
+                true, null, null, R.raw.adhan_default);
+    }
+
+    /** The key the default adhan is stored under. */
+    static final String KEY_DEFAULT = "default:adhan_default";
 
     /** True when this can be played right now, without a download. */
     boolean ready() {
-        if (embedded) {
+        if (rawRes != 0 || embedded) {
             return true;
         }
         return file != null && file.isFile() && file.length() > 0;
@@ -146,16 +162,16 @@ final class AdhanSource {
             String path = entry.asset == null || entry.asset.isEmpty()
                     ? ASSET_DIR + "/" + entry.id + ".mp3" : entry.asset;
             return new AdhanSource("asset:" + path, entry.name, entry.url, entry.seconds,
-                    entry.bytes, true, null, path);
+                    entry.bytes, true, null, path, 0);
         }
         return new AdhanSource("lib:" + entry.id, entry.name, entry.url, entry.seconds,
-                entry.bytes, false, cachedFile(context, entry), null);
+                entry.bytes, false, cachedFile(context, entry), null, 0);
     }
 
     /** A recording the user put in the app's own folder. */
     static AdhanSource fromFile(File file) {
         return new AdhanSource("user:" + file.getName(), file.getName(), "", 0, file.length(),
-                false, file, null);
+                false, file, null, 0);
     }
 
     /**
@@ -165,6 +181,7 @@ final class AdhanSource {
      */
     static List<AdhanSource> all(Context context) {
         List<AdhanSource> sources = new ArrayList<>();
+        sources.add(bundled(context));
         for (Entry entry : catalog(context)) {
             sources.add(fromEntry(context, entry));
         }
@@ -178,6 +195,9 @@ final class AdhanSource {
     static AdhanSource resolve(Context context, String key) {
         if (key == null || key.isEmpty()) {
             return null;
+        }
+        if (KEY_DEFAULT.equals(key)) {
+            return bundled(context);
         }
         if (key.startsWith("asset:")) {
             for (Entry entry : catalog(context)) {
@@ -222,6 +242,11 @@ final class AdhanSource {
     /** Hands one source to a player: a file when there is one, the bundled asset otherwise. */
     static void applyTo(MediaPlayer player, Context context, AdhanSource source)
             throws IOException {
+        if (source.rawRes != 0) {
+            player.setDataSource(context, Uri.parse(
+                    "android.resource://" + context.getPackageName() + "/" + source.rawRes));
+            return;
+        }
         if (source.file != null && source.file.isFile()) {
             player.setDataSource(source.file.getAbsolutePath());
             return;

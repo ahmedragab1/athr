@@ -1037,7 +1037,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     Math.round(10 * density), Math.round(10 * density));
             action.setLayoutParams(new LinearLayout.LayoutParams(Math.round(44 * density),
                     Math.round(44 * density)));
-            if (source.downloadable()) {
+            if (source.rawRes != 0) {
+                // the adhan that ships with the app: listen only, nothing to fetch or remove
+                action.setVisibility(View.INVISIBLE);
+            } else if (source.downloadable()) {
                 action.setImageResource(R.drawable.ic_adhan_download);
                 action.setColorFilter(muted);
                 action.setOnClickListener(v -> startAdhanDownload(source, list, refresh, dialog));
@@ -1097,7 +1100,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             text.append(sizeText(source.bytes));
         }
         String state;
-        if (source.ready() && source.key.startsWith("user:")) {
+        if (source.rawRes != 0) {
+            state = "الافتراضي، يعمل بلا تحميل";
+        } else if (source.ready() && source.key.startsWith("user:")) {
             state = "ملف على الجهاز";
         } else if (source.ready()) {
             state = "منزَّل";
@@ -5588,9 +5593,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         + "لصحيح مسلم ولا للنسائي: الأول يرقّم مسلماً بوحدات مدموجة لا بأرقام "
                         + "الأحاديث، والثاني حواشيه على الأبواب لا على الحديث نفسه.");
         addAboutSection(content, "الأذان",
-                "التطبيق لا يضم أي تسجيل، وكل التسجيلات تُنزَّل من مصادرها عند اختيارها "
-                        + "وتُحفظ على الجهاز. والتسجيلات ملك لأصحابها، ولو نُشر التطبيق على "
-                        + "متجر لاحقا احتاجت ترخيصا منهم.");
+                "التطبيق يضم أذانا افتراضيا واحدا يعمل بلا إنترنت ولا تحميل، وبقية التسجيلات "
+                        + "تُنزَّل من مصادرها عند اختيارها وتُحفظ على الجهاز. والتسجيلات ملك "
+                        + "لأصحابها، ولو نُشر التطبيق على متجر لاحقا احتاجت ترخيصا منهم.");
         addAboutSection(content, "ما لم يُبنَ بعد",
                 "التنقل بالجزء والحزب والصفحة، خريطة صفحات المصحف، الصوت والتزامن مع "
                         + "التلاوة، أسباب النزول، معاني الكلمات، البحث.");
