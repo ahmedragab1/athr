@@ -34,8 +34,10 @@ android {
     }
 
     androidResources {
-        // The seed and the tafsir packs are gzip already.
+        // The seed and the tafsir packs are gzip already, and the bundled adhan is
+        // played straight from the assets, which needs it stored, not deflated.
         noCompress.add('gz')
+        noCompress.add('mp3')
     }
 
     packaging {
