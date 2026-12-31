@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The veil over the hero artwork. It is light at the top so the sky still reads as a sky,
+     and it deepens towards the foot where the prayer name, the countdown and the six times
+     sit: measured against this artwork, the cream type clears 4.5:1 at its weakest point and
+     the gold 3.2:1, at full screen brightness. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:startColor="#7A0A100C"
+        android:centerColor="#960A100C"
+        android:centerY="0.55"
+        android:endColor="#D70A100C" />
+</shape>

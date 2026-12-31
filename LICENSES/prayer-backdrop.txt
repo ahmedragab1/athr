@@ -1,0 +1,10 @@
+app/src/main/res/drawable-nodpi/prayer_backdrop.jpg
+
+The artwork behind the prayer times on the home screen. Chosen by the app's owner from a
+set of candidates; the file was supplied as "athr-bg-3-pixabay-mosque-palms-sunset".
+Pixabay content is published under the Pixabay Content License, which allows free use and
+modification, including commercially, without attribution:
+https://pixabay.com/service/license-summary/
+
+The app darkens it with a gradient scrim (res/drawable/bg_prayer_scrim.xml) and never
+ships the file unaltered in any other place.
