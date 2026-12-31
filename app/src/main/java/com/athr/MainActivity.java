@@ -7543,23 +7543,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             }
         }
     }
-}
-
-/**
- * Row callbacks from the ayah list back into the activity.
- *
- * It lives at the top level, in this same file, because a class cannot
- * implement a type nested inside itself. Everything else stays inside
- * MainActivity.
- */
-interface AyahActions {
-    void onTafsir(MainActivity.Ayah a);
-
-    void onToggleBookmark(MainActivity.Ayah a, int position);
-
-    void onCopy(MainActivity.Ayah a);
-
-    void onShare(MainActivity.Ayah a);
 
     // ---------------------------------------------------------------- prayer times
 
@@ -7851,6 +7834,25 @@ interface AyahActions {
         }
         return out.toString();
     }
+
+}
+
+/**
+ * Row callbacks from the ayah list back into the activity.
+ *
+ * It lives at the top level, in this same file, because a class cannot
+ * implement a type nested inside itself. Everything else stays inside
+ * MainActivity.
+ */
+interface AyahActions {
+    void onTafsir(MainActivity.Ayah a);
+
+    void onToggleBookmark(MainActivity.Ayah a, int position);
+
+    void onCopy(MainActivity.Ayah a);
+
+    void onShare(MainActivity.Ayah a);
+
 }
 
 /** Page-level callbacks: an ayah was tapped, or the footer asked for another page. */
