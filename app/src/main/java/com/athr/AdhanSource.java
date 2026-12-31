@@ -78,7 +78,7 @@ final class AdhanSource {
      * has been chosen or downloaded, so the feature works on a fresh install.
      */
     static AdhanSource bundled(Context context) {
-        return new AdhanSource(KEY_DEFAULT, "إسلام صبحي — الأذان الافتراضي", "", 173, 1403421L,
+        return new AdhanSource(KEY_DEFAULT, "إسلام صبحي — الأذان الافتراضي", "", 16, 251181L,
                 true, null, null, R.raw.adhan_default);
     }
 
