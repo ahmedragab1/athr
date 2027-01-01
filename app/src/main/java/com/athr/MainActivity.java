@@ -633,26 +633,37 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         com.google.android.material.progressindicator.LinearProgressIndicator progress =
                 home.findViewById(R.id.continue_progress);
         LinearLayout content = (LinearLayout) title.getParent();
-        int titleIndex = content.indexOfChild(title);
+        int headingIndex = content.indexOfChild(title) - 1;
+        TextView heading = (TextView) content.getChildAt(headingIndex);
+        content.removeViewAt(headingIndex);
+
+        LinearLayout headingRow = new LinearLayout(this);
+        headingRow.setOrientation(LinearLayout.HORIZONTAL);
+        headingRow.setGravity(Gravity.CENTER_VERTICAL);
+        headingRow.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        content.addView(headingRow, headingIndex, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        heading.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        headingRow.addView(heading, headingParams);
 
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         tabs.setGravity(Gravity.CENTER);
         tabs.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        LinearLayout.LayoutParams tabsParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-        tabsParams.topMargin = dp(8);
-        tabsParams.bottomMargin = dp(2);
-        content.addView(tabs, titleIndex, tabsParams);
+        headingRow.addView(tabs, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView boardTab = continueTab("اللوح");
         TextView reviewTab = continueTab("مراجعة");
-        LinearLayout.LayoutParams boardParams = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        boardParams.setMargins(dp(3), 0, dp(3), 0);
-        LinearLayout.LayoutParams reviewParams = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        reviewParams.setMargins(dp(3), 0, dp(3), 0);
+        LinearLayout.LayoutParams boardParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+        boardParams.setMargins(dp(2), 0, dp(2), 0);
+        LinearLayout.LayoutParams reviewParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+        reviewParams.setMargins(dp(2), 0, dp(2), 0);
         tabs.addView(boardTab, boardParams);
         tabs.addView(reviewTab, reviewParams);
 
@@ -686,10 +697,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private TextView continueTab(String label) {
         TextView tab = new TextView(this);
         tab.setText(label);
-        tab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        tab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         tab.setTypeface(null, Typeface.BOLD);
         tab.setGravity(Gravity.CENTER);
-        tab.setPadding(dp(8), 0, dp(8), 0);
+        tab.setPadding(dp(6), 0, dp(6), 0);
         tab.setClickable(true);
         tab.setFocusable(true);
         return tab;
@@ -699,7 +710,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         android.graphics.drawable.GradientDrawable background =
                 new android.graphics.drawable.GradientDrawable();
         background.setColor(resColor(selected ? R.color.gold_bright : R.color.tile));
-        background.setCornerRadius(dp(9));
+        background.setCornerRadius(dp(7));
         background.setStroke(dp(1), resColor(R.color.gold_accent));
         tab.setBackground(background);
         tab.setTextColor(resColor(selected ? R.color.app_bg : R.color.cream));
