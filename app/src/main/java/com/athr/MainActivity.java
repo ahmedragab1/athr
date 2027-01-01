@@ -220,6 +220,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     };
     private static final String PREFS = "athr";
     private static final String PREF_RECITER = "reciter";
+    private static final String TRACK_BOARD = "board";
+    private static final String TRACK_REVIEW = "review";
+    private static final String PREF_CONTINUE_TRACK = "continue_track";
+    private static final String PREF_REVIEW_SURA = "review_sura";
+    private static final String PREF_REVIEW_AYAH = "review_ayah";
 
     private MediaPlayer reciter;
     private int chosenReciter;
@@ -275,6 +280,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private AyahAdapter currentAdapter;
     private int currentSura = 0;
     private int currentPage = 1;
+    private String activeReadingTrack = TRACK_BOARD;
     private int lastSavedAyah = -1;
     private int lastSavedPage = -1;
 
@@ -621,25 +627,129 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         bottomNav.setVisibility(View.VISIBLE);
     }
 
+    private void bindContinueCard(View home) {
+        TextView title = home.findViewById(R.id.continue_title);
+        TextView meta = home.findViewById(R.id.continue_meta);
+        com.google.android.material.progressindicator.LinearProgressIndicator progress =
+                home.findViewById(R.id.continue_progress);
+        LinearLayout content = (LinearLayout) title.getParent();
+        int titleIndex = content.indexOfChild(title);
+
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setGravity(Gravity.CENTER);
+        tabs.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        LinearLayout.LayoutParams tabsParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        tabsParams.topMargin = dp(8);
+        tabsParams.bottomMargin = dp(2);
+        content.addView(tabs, titleIndex, tabsParams);
+
+        TextView boardTab = continueTab("اللوح");
+        TextView reviewTab = continueTab("مراجعة");
+        LinearLayout.LayoutParams boardParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        boardParams.setMargins(dp(3), 0, dp(3), 0);
+        LinearLayout.LayoutParams reviewParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        reviewParams.setMargins(dp(3), 0, dp(3), 0);
+        tabs.addView(boardTab, boardParams);
+        tabs.addView(reviewTab, reviewParams);
+
+        String savedTrack = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(PREF_CONTINUE_TRACK, TRACK_BOARD);
+        activeReadingTrack = TRACK_REVIEW.equals(savedTrack) ? TRACK_REVIEW : TRACK_BOARD;
+
+        Runnable refresh = () -> {
+            updateContinueTab(boardTab, TRACK_BOARD.equals(activeReadingTrack));
+            updateContinueTab(reviewTab, TRACK_REVIEW.equals(activeReadingTrack));
+            Ayah last = continueAyah(activeReadingTrack);
+            if (last == null) {
+                title.setText("ابدأ من سورة الفاتحة");
+                meta.setText("");
+                progress.setProgressCompat(1, false);
+                return;
+            }
+            title.setText("سورة " + db.suraName(last.sura) + " · الآية " + arabic(last.ayah));
+            meta.setText("الجزء " + arabic(last.juz) + " · الصفحة " + arabic(last.page)
+                    + " · الحزب " + arabic(last.hizb));
+            progress.setProgressCompat(Math.max(1, last.id * 100 / AYAH_COUNT), true);
+        };
+
+        boardTab.setOnClickListener(v -> selectContinueTrack(TRACK_BOARD, refresh));
+        reviewTab.setOnClickListener(v -> selectContinueTrack(TRACK_REVIEW, refresh));
+        home.findViewById(R.id.continue_card).setOnClickListener(v ->
+                openAyah(continueAyah(activeReadingTrack)));
+        refresh.run();
+    }
+
+    private TextView continueTab(String label) {
+        TextView tab = new TextView(this);
+        tab.setText(label);
+        tab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        tab.setTypeface(null, Typeface.BOLD);
+        tab.setGravity(Gravity.CENTER);
+        tab.setPadding(dp(8), 0, dp(8), 0);
+        tab.setClickable(true);
+        tab.setFocusable(true);
+        return tab;
+    }
+
+    private void updateContinueTab(TextView tab, boolean selected) {
+        android.graphics.drawable.GradientDrawable background =
+                new android.graphics.drawable.GradientDrawable();
+        background.setColor(resColor(selected ? R.color.gold_bright : R.color.tile));
+        background.setCornerRadius(dp(9));
+        background.setStroke(dp(1), resColor(R.color.gold_accent));
+        tab.setBackground(background);
+        tab.setTextColor(resColor(selected ? R.color.app_bg : R.color.cream));
+        tab.setSelected(selected);
+        tab.setContentDescription(tab.getText() + (selected ? ", مختار" : ", اختر لعرض موضعه"));
+    }
+
+    private void selectContinueTrack(String track, Runnable refresh) {
+        activeReadingTrack = TRACK_REVIEW.equals(track) ? TRACK_REVIEW : TRACK_BOARD;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(PREF_CONTINUE_TRACK, activeReadingTrack).apply();
+        lastSavedAyah = -1;
+        lastSavedPage = -1;
+        refresh.run();
+    }
+
+    private Ayah continueAyah(String track) {
+        int sura = 1;
+        int ayah = 1;
+        if (TRACK_REVIEW.equals(track)) {
+            android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+            sura = prefs.getInt(PREF_REVIEW_SURA, 1);
+            ayah = prefs.getInt(PREF_REVIEW_AYAH, 1);
+        } else {
+            ReadingState state = db.readingState();
+            sura = state.sura;
+            ayah = state.ayah;
+        }
+        Ayah last = db.ayah(sura, ayah);
+        return last != null ? last : db.ayah(1, 1);
+    }
+
+    private void saveTrackPosition(String track, int sura, int ayah, int page) {
+        if (TRACK_REVIEW.equals(track)) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putInt(PREF_REVIEW_SURA, sura)
+                    .putInt(PREF_REVIEW_AYAH, ayah)
+                    .apply();
+        } else {
+            db.saveReadingState(sura, ayah, page);
+        }
+    }
+
     private void showHome() {
         exitFullScreen();
         View view = inflate(R.layout.screen_home);
         view.setId(R.id.home_root);
 
-        TextView title = view.findViewById(R.id.continue_title);
-        TextView meta = view.findViewById(R.id.continue_meta);
-        com.google.android.material.progressindicator.LinearProgressIndicator progress =
-                view.findViewById(R.id.continue_progress);
-
-        ReadingState state = db.readingState();
-        Ayah last = db.ayah(state.sura, state.ayah);
-        if (last != null) {
-            title.setText("سورة " + db.suraName(last.sura) + " · الآية " + arabic(last.ayah));
-            meta.setText("الجزء " + arabic(last.juz) + " · الصفحة " + arabic(last.page)
-                    + " · الحزب " + arabic(last.hizb));
-            progress.setProgressCompat(Math.max(1, last.id * 100 / AYAH_COUNT), true);
-        }
-        view.findViewById(R.id.continue_card).setOnClickListener(v -> openAyah(last));
+        bindContinueCard(view);
+        Ayah last = continueAyah(TRACK_BOARD);
 
         // ayah of the day: a different ayah each day, stable within the day
         Calendar now = Calendar.getInstance();
@@ -1768,7 +1878,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         lastSavedPage = page;
         Ayah first = db.firstAyahOfPage(page);
         if (first != null) {
-            db.saveReadingState(first.sura, first.ayah, page);
+            saveTrackPosition(activeReadingTrack, first.sura, first.ayah, page);
         }
     }
 
@@ -5666,7 +5776,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             return;
         }
         lastSavedAyah = ayah;
-        db.saveReadingState(sura, ayah, 0);
+        saveTrackPosition(activeReadingTrack, sura, ayah, 0);
     }
 
     private void comingSoon(String label) {
