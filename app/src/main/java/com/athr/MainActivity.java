@@ -646,7 +646,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
         LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        heading.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        heading.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         headingRow.addView(heading, headingParams);
 
         LinearLayout tabs = new LinearLayout(this);
@@ -659,10 +659,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         TextView boardTab = continueTab("اللوح");
         TextView reviewTab = continueTab("مراجعة");
         LinearLayout.LayoutParams boardParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
         boardParams.setMargins(dp(2), 0, dp(2), 0);
         LinearLayout.LayoutParams reviewParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
         reviewParams.setMargins(dp(2), 0, dp(2), 0);
         tabs.addView(boardTab, boardParams);
         tabs.addView(reviewTab, reviewParams);
@@ -697,7 +697,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private TextView continueTab(String label) {
         TextView tab = new TextView(this);
         tab.setText(label);
-        tab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        tab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         tab.setTypeface(null, Typeface.BOLD);
         tab.setGravity(Gravity.CENTER);
         tab.setPadding(dp(6), 0, dp(6), 0);
