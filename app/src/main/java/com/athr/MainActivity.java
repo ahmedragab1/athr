@@ -4660,7 +4660,41 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         exitFullScreen();
         View view = inflate(R.layout.screen_stories);
         view.findViewById(R.id.stories_back).setOnClickListener(v -> showHome());
+        final LinearLayout root = (LinearLayout) view;
         final LinearLayout content = view.findViewById(R.id.stories_content);
+        final List<Story> loadedStories = new ArrayList<>();
+        final String[] groupValues = {"نبي", "صحابي", "زاهد", "تابعي"};
+        final String[] groupLabels = {"أنبياء", "صحابة", "زاهد", "تابعي"};
+        final String[] selectedGroup = {groupValues[0]};
+        final boolean[] storiesLoaded = {false};
+        final TextView[] groupTabs = new TextView[groupValues.length];
+
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setGravity(Gravity.CENTER);
+        tabs.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        LinearLayout.LayoutParams tabsParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        tabsParams.setMargins(dp(12), dp(8), dp(12), dp(4));
+        root.addView(tabs, 1, tabsParams);
+        for (int i = 0; i < groupValues.length; i++) {
+            final String group = groupValues[i];
+            TextView tab = storyGroupTab(groupLabels[i]);
+            groupTabs[i] = tab;
+            LinearLayout.LayoutParams tabParams = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            tabParams.setMargins(dp(2), 0, dp(2), 0);
+            tabs.addView(tab, tabParams);
+            tab.setOnClickListener(v -> {
+                selectedGroup[0] = group;
+                updateStoryGroupTabs(groupTabs, groupValues, selectedGroup[0]);
+                if (storiesLoaded[0]) {
+                    renderStories(content, storiesForGroup(loadedStories, selectedGroup[0]));
+                }
+            });
+        }
+        updateStoryGroupTabs(groupTabs, groupValues, selectedGroup[0]);
+
         TextView loading = new TextView(this);
         loading.setText("جارٍ التحميل…");
         loading.setTextSize(13f);
@@ -4668,9 +4702,52 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         content.addView(loading);
         setScreen(view);
         new Thread(() -> {
-            final List<Story> loaded = loadStories();
-            runOnUiThread(() -> renderStories(content, loaded));
+            final List<Story> found = loadStories();
+            runOnUiThread(() -> {
+                loadedStories.clear();
+                loadedStories.addAll(found);
+                storiesLoaded[0] = true;
+                renderStories(content, storiesForGroup(loadedStories, selectedGroup[0]));
+            });
         }).start();
+    }
+
+    private TextView storyGroupTab(String label) {
+        TextView tab = new TextView(this);
+        tab.setText(label);
+        tab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tab.setTypeface(null, Typeface.BOLD);
+        tab.setGravity(Gravity.CENTER);
+        tab.setPadding(dp(4), 0, dp(4), 0);
+        tab.setClickable(true);
+        tab.setFocusable(true);
+        return tab;
+    }
+
+    private void updateStoryGroupTabs(TextView[] tabs, String[] groups, String selectedGroup) {
+        for (int i = 0; i < tabs.length; i++) {
+            boolean selected = groups[i].equals(selectedGroup);
+            android.graphics.drawable.GradientDrawable background =
+                    new android.graphics.drawable.GradientDrawable();
+            background.setColor(resColor(selected ? R.color.gold_bright : R.color.tile));
+            background.setCornerRadius(dp(8));
+            background.setStroke(dp(1), resColor(R.color.gold_accent));
+            tabs[i].setBackground(background);
+            tabs[i].setTextColor(resColor(selected ? R.color.app_bg : R.color.gold_bright));
+            tabs[i].setSelected(selected);
+            tabs[i].setContentDescription(tabs[i].getText()
+                    + (selected ? ", مختار" : ", اختر لعرض القصص"));
+        }
+    }
+
+    private List<Story> storiesForGroup(List<Story> all, String group) {
+        List<Story> filtered = new ArrayList<>();
+        for (Story story : all) {
+            if (group.equals(story.group)) {
+                filtered.add(story);
+            }
+        }
+        return filtered;
     }
 
     private List<Story> loadStories() {
