@@ -6787,13 +6787,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             /** Size used for the first layout, replaced before the page is drawn. */
             static final float PROVISIONAL_SIZE = 16f;
 
-            /**
-             * Synthetic emboldening, as a fraction of the text size. The KFGQPC Hafs
-             * edition ships a single weight (OS/2 usWeightClass 400, no bold face), so
-             * the letters are thickened by stroking their own outline. The stroke is
-             * about 3.5% of the size: enough to read as bolder, while preserving the
-             * shape of the harakat.
-             */
+            /** Synthetic emboldening as a fraction of the text size. The KFGQPC Hafs
+             * edition ships a single weight, so this A/B variant uses Paint's fake-bold
+             * flag rather than stroking every glyph outline. */
             static final float EMBOLDEN = 0.035f;
             /** Enlarge from the page's natural width-fitted base. */
             static final float FONT_SIZE_MULTIPLIER = 1.10f;
@@ -7095,12 +7091,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 }
             }
 
-            /** Thickens a row's letters by stroking their own outline. */
-            private static void thicken(TextView row, float strokePx) {
+            /** Thickens a row without drawing a stroke around each glyph. */
+            private static void thicken(TextView row, float ignoredStrokePx) {
                 TextPaint paint = row.getPaint();
-                paint.setStyle(Paint.Style.FILL_AND_STROKE);
-                paint.setStrokeJoin(Paint.Join.ROUND);
-                paint.setStrokeWidth(Math.max(0f, strokePx));
+                paint.setStyle(Paint.Style.FILL);
+                paint.setStrokeWidth(0f);
+                paint.setFakeBoldText(true);
             }
 
             static Line copyLineForDisplay(Line source, int playingSura, int playingAyah,
