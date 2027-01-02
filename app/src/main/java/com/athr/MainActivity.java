@@ -6529,12 +6529,16 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
              * shape of the harakat.
              */
             static final float EMBOLDEN = 0.035f;
-            /** Page 595 comparison size relative to the width-fitted base. */
-            static final float FONT_SIZE_MULTIPLIER = 1.20f;
+            /** Keep the largest naturally width-fitted size; no row needs negative tracking. */
+            static final float FONT_SIZE_MULTIPLIER = 1.00f;
+            /** Short rows keep their natural centered width instead of being stretched. */
+            static final float MIN_JUSTIFY_FILL = 0.85f;
+            /** Cap tracking so near-full rows do not look artificially spread. */
+            static final float MAX_POSITIVE_LETTER_SPACING = 0.05f;
 
             /**
-             * Sizes and thickens each text line, then measures and justifies every ayah row
-             * to the page width without changing the stored line breaks.
+             * Sizes and thickens each text line, then justifies near-full ayah rows only
+             * when modest positive tracking can fill them without changing line breaks.
              *
              * @return true when something changed and the page has to be laid out again
              */
@@ -6613,27 +6617,44 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     float natural = drawnWidth(row.getText(), measure, width);
                     float slack = target - natural;
                     float spacing = 0f;
-                    // Every ayah row, including terminal and sparse rows, is measured against
-                    // the same target. Positive or negative tracking fills it without reflow.
-                    measure.setLetterSpacing(1f);
-                    float perUnit = drawnWidth(row.getText(), measure, width) - natural;
-                    if (perUnit > 0f) {
-                        spacing = slack / perUnit;
-                        for (int correction = 0; correction < 3; correction++) {
-                            measure.setLetterSpacing(spacing);
-                            float drawn = drawnWidth(row.getText(), measure, width);
-                            float drawnDelta = drawn - natural;
-                            if (Math.abs(drawn - target) <= 0.25f
-                                    || Math.abs(drawnDelta) <= 0.01f) {
-                                break;
+                    // Keep sparse rows natural and centered. Justify only near-full rows,
+                    // with modest positive tracking; never compress letters to make a row fit.
+                    if (natural >= target * MIN_JUSTIFY_FILL && slack > 0f) {
+                        measure.setLetterSpacing(1f);
+                        float perUnit = drawnWidth(row.getText(), measure, width) - natural;
+                        if (perUnit > 0f) {
+                            float candidate = slack / perUnit;
+                            if (candidate > 0f && candidate <= MAX_POSITIVE_LETTER_SPACING) {
+                                spacing = candidate;
+                                for (int correction = 0; correction < 3; correction++) {
+                                    measure.setLetterSpacing(spacing);
+                                    float drawn = drawnWidth(row.getText(), measure, width);
+                                    float drawnDelta = drawn - natural;
+                                    if (Math.abs(drawn - target) <= 0.25f
+                                            || Math.abs(drawnDelta) <= 0.01f) {
+                                        break;
+                                    }
+                                    float corrected = spacing * slack / drawnDelta;
+                                    if (corrected <= 0f
+                                            || corrected > MAX_POSITIVE_LETTER_SPACING) {
+                                        spacing = 0f;
+                                        break;
+                                    }
+                                    spacing = corrected;
+                                }
+                                if (spacing > 0f
+                                        && spacing <= MAX_POSITIVE_LETTER_SPACING) {
+                                    measure.setLetterSpacing(spacing);
+                                    float verified = drawnWidth(row.getText(), measure, width);
+                                    if (Math.abs(verified - target) > 0.25f
+                                            && Math.abs(verified - natural) > 0.01f) {
+                                        float corrected = spacing * slack / (verified - natural);
+                                        spacing = corrected > 0f
+                                                && corrected <= MAX_POSITIVE_LETTER_SPACING
+                                                ? corrected : 0f;
+                                    }
+                                }
                             }
-                            spacing *= slack / drawnDelta;
-                        }
-                        measure.setLetterSpacing(spacing);
-                        float verified = drawnWidth(row.getText(), measure, width);
-                        if (Math.abs(verified - target) > 0.25f
-                                && Math.abs(verified - natural) > 0.01f) {
-                            spacing *= slack / (verified - natural);
                         }
                     }
                     measure.setLetterSpacing(0f);
