@@ -261,6 +261,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private TafsirDownload tafsirDownload;
     /** The same, for the hadith books. */
     private final Map<String, TafsirRow> hadithRows = new HashMap<>();
+    /** First and last hadiths per chapter, cached for next-chapter navigation. */
+    private final Map<String, Map<Integer, HadithSectionBounds>> hadithChapterIndex = new HashMap<>();
     private CollectionDownload hadithDownload;
     /** The rows of the sharh library, by book, so a download can update its own row. */
     private final Map<String, TafsirRow> sharhRows = new HashMap<>();
@@ -389,8 +391,33 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     public void onBackPressed() {
         if (splashShowing) {
             // the launch screen is not a screen to go back from: leaving it here would show
-            // the app before its data is ready
+            // the app before the data is ready
             return;
+        }
+        View visible = container.getChildCount() > 0 ? container.getChildAt(0) : null;
+        if (visible != null && visible.getTag() instanceof HadithNavState) {
+            HadithNavState nav = (HadithNavState) visible.getTag();
+            if (nav.screen == HADITH_NAV_DETAIL) {
+                showHadithList(nav.book, nav.section);
+                return;
+            }
+            if (nav.screen == HADITH_NAV_LIST) {
+                if (nav.section < 0) {
+                    showHadithBooks();
+                } else {
+                    showHadithChapters(nav.book);
+                }
+                return;
+            }
+            if (nav.screen == HADITH_NAV_CHAPTERS) {
+                showHadithBooks();
+                return;
+            }
+            if (nav.screen == HADITH_NAV_BOOKS) {
+                showHome();
+                bottomNav.getMenu().findItem(R.id.nav_home).setChecked(true);
+                return;
+            }
         }
         if (!(container.getChildCount() > 0 && container.getChildAt(0).getId() == R.id.home_root)) {
             showHome();
@@ -2810,6 +2837,32 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
     }
 
+    /** Navigation levels for Android's back action inside the hadith library. */
+    private static final int HADITH_NAV_BOOKS = 1;
+    private static final int HADITH_NAV_CHAPTERS = 2;
+    private static final int HADITH_NAV_LIST = 3;
+    private static final int HADITH_NAV_DETAIL = 4;
+
+    static class HadithNavState {
+        final int screen;
+        final HadithBook book;
+        final int section;
+
+        HadithNavState(int screen, HadithBook book, int section) {
+            this.screen = screen;
+            this.book = book;
+            this.section = section;
+        }
+    }
+
+    /** A chapter's list-order endpoints and the first hadith of its next chapter. */
+    static class HadithSectionBounds {
+        int firstHadithNumber = -1;
+        int lastHadithNumber = -1;
+        int nextSection = -1;
+        int nextHadithNumber = -1;
+    }
+
     /**
      * The collections the library offers: the six books he chose, then the three
      * forty-collection sets, then the encyclopedia of explanations. The sizes are the real
@@ -3002,6 +3055,70 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         return title == null ? "" : title;
     }
 
+    private List<Integer> hadithChapterNumbers(String bookId) {
+        JSONObject book = hadithSectionTitles().optJSONObject(bookId);
+        JSONObject sections = book == null ? null : book.optJSONObject("sections");
+        List<Integer> keys = new ArrayList<>();
+        if (sections != null) {
+            for (java.util.Iterator<String> it = sections.keys(); it.hasNext(); ) {
+                try {
+                    keys.add(Integer.parseInt(it.next()));
+                } catch (NumberFormatException ignored) {
+                    // a nonnumeric label cannot be a chapter number
+                }
+            }
+        }
+        Collections.sort(keys);
+        return keys;
+    }
+
+    private void cacheHadithSectionIndex(HadithBook book,
+                                         Map<Integer, HadithSectionBounds> index) {
+        List<Integer> chapters = hadithChapterNumbers(book.id);
+        for (int i = 0; i < chapters.size(); i++) {
+            HadithSectionBounds current = index.get(chapters.get(i));
+            if (current == null || current.firstHadithNumber < 0) {
+                continue;
+            }
+            for (int j = i + 1; j < chapters.size(); j++) {
+                int nextSection = chapters.get(j);
+                HadithSectionBounds next = index.get(nextSection);
+                if (next != null && next.firstHadithNumber >= 0) {
+                    current.nextSection = nextSection;
+                    current.nextHadithNumber = next.firstHadithNumber;
+                    break;
+                }
+            }
+        }
+        hadithChapterIndex.put(book.id, index);
+    }
+
+    private Map<Integer, HadithSectionBounds> getHadithSectionIndex(HadithBook book) {
+        Map<Integer, HadithSectionBounds> cached = hadithChapterIndex.get(book.id);
+        if (cached != null) {
+            return cached;
+        }
+        Map<Integer, HadithSectionBounds> index = new HashMap<>();
+        if (book.sections) {
+            forEachHadith(book.id, row -> {
+                int section = row.optInt(1, -1);
+                int number = row.optInt(0, -1);
+                if (section >= 0 && number >= 0) {
+                    HadithSectionBounds bounds = index.get(section);
+                    if (bounds == null) {
+                        bounds = new HadithSectionBounds();
+                        bounds.firstHadithNumber = number;
+                        index.put(section, bounds);
+                    }
+                    bounds.lastHadithNumber = number;
+                }
+                return true;
+            });
+            cacheHadithSectionIndex(book, index);
+        }
+        return index;
+    }
+
     private HadithBook hadithBook(String id) {
         for (HadithBook book : HADITH_BOOKS) {
             if (book.id.equals(id)) {
@@ -3036,6 +3153,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private void showHadithBooks() {
         exitFullScreen();
         View view = inflate(R.layout.screen_hadith_books);
+        view.setTag(new HadithNavState(HADITH_NAV_BOOKS, null, -1));
         view.findViewById(R.id.hadith_books_back).setOnClickListener(v -> showHome());
         view.findViewById(R.id.hadith_books_search).setOnClickListener(v -> showSearch());
         LinearLayout content = view.findViewById(R.id.hadith_books_content);
@@ -3243,6 +3361,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
     private void deleteHadithBook(HadithBook book) {
         hadithFile(book.id).delete();
+        hadithChapterIndex.remove(book.id);
         db.removeInstalledHadith(book.id);
         applyHadithRowState(book);
         toast("حُذف " + book.nameAr);
@@ -3257,29 +3376,18 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             return;
         }
         View view = inflate(R.layout.screen_list);
+        view.setTag(new HadithNavState(HADITH_NAV_CHAPTERS, book, -1));
         ((TextView) view.findViewById(R.id.list_title)).setText(book.nameAr);
         view.findViewById(R.id.list_back).setOnClickListener(v -> showHadithBooks());
         List<Row> rows = new ArrayList<>();
-        JSONObject sections = hadithSectionTitles().optJSONObject(book.id) == null
-                ? null : hadithSectionTitles().optJSONObject(book.id).optJSONObject("sections");
-        if (sections != null) {
-            List<Integer> keys = new ArrayList<>();
-            for (java.util.Iterator<String> it = sections.keys(); it.hasNext(); ) {
-                try {
-                    keys.add(Integer.parseInt(it.next()));
-                } catch (NumberFormatException ignored) {
-                    // an index that is not a number cannot be a section
-                }
-            }
-            Collections.sort(keys);
-            for (int index : keys) {
-                Row row = new Row();
-                row.number = arabic(index);
-                row.title = sections.optString(String.valueOf(index));
-                row.meta = "";
-                row.action = () -> showHadithList(book, index);
-                rows.add(row);
-            }
+        List<Integer> keys = hadithChapterNumbers(book.id);
+        for (int index : keys) {
+            Row row = new Row();
+            row.number = arabic(index);
+            row.title = hadithSectionTitle(book.id, index);
+            row.meta = "";
+            row.action = () -> showHadithList(book, index);
+            rows.add(row);
         }
         if (rows.isEmpty()) {
             Log.d(TAG, "hadith chapters empty, opening flat: " + book.id);
@@ -3295,6 +3403,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private void showHadithList(HadithBook book, int section) {
         exitFullScreen();
         View view = inflate(R.layout.screen_list);
+        view.setTag(new HadithNavState(HADITH_NAV_LIST, book, section));
         String title = section < 0 ? book.nameAr : hadithSectionTitle(book.id, section);
         ((TextView) view.findViewById(R.id.list_title))
                 .setText(title.isEmpty() ? "الكتاب " + arabic(section) : title);
@@ -3306,12 +3415,24 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             }
         });
         List<Row> rows = new ArrayList<>();
+        Map<Integer, HadithSectionBounds> scannedSections = book.sections
+                ? new HashMap<>() : null;
         forEachHadith(book.id, row -> {
-            if (section >= 0 && row.optInt(1) != section) {
+            int hadithNumber = row.optInt(0);
+            int rowSection = row.optInt(1);
+            if (scannedSections != null && hadithNumber >= 0 && rowSection >= 0) {
+                HadithSectionBounds bounds = scannedSections.get(rowSection);
+                if (bounds == null) {
+                    bounds = new HadithSectionBounds();
+                    bounds.firstHadithNumber = hadithNumber;
+                    scannedSections.put(rowSection, bounds);
+                }
+                bounds.lastHadithNumber = hadithNumber;
+            }
+            if (section >= 0 && rowSection != section) {
                 return true;
             }
             Row item = new Row();
-            final int hadithNumber = row.optInt(0);
             item.number = arabic(hadithNumber);
             String text = row.optString(2);
             String heading = row.optString(8);
@@ -3325,6 +3446,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             rows.add(item);
             return true;
         });
+        if (scannedSections != null) {
+            cacheHadithSectionIndex(book, scannedSections);
+        }
         if (section < 0) {
             Log.d(TAG, "hadith flat list " + book.id + ": " + rows.size() + " hadiths");
         }
@@ -3336,7 +3460,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     private void showHadith(HadithBook book, int number) {
         exitFullScreen();
         View view = inflate(R.layout.screen_hadith);
-        view.findViewById(R.id.hadith_back).setOnClickListener(v -> {
+        view.setTag(new HadithNavState(HADITH_NAV_DETAIL, book, -1));
+        TextView back = view.findViewById(R.id.hadith_back);
+        back.setOnClickListener(v -> {
             if (book.sections) {
                 showHadithChapters(book);
             } else {
@@ -3361,6 +3487,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         }
         JSONArray row = found[0];
         final int section = row.optInt(1);
+        int listSection = book.sections && hadithChapterNumbers(book.id).contains(section)
+                ? section : -1;
+        view.setTag(new HadithNavState(HADITH_NAV_DETAIL, book, listSection));
+        back.setOnClickListener(v -> showHadithList(book, listSection));
         String sectionTitle = book.sections ? hadithSectionTitle(book.id, section) : "";
         title.setText(book.sections
                 ? book.nameAr + " · " + (sectionTitle.isEmpty()
@@ -3505,6 +3635,30 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         });
         actions.addView(share);
         body.addView(actions);
+
+        if (book.sections && listSection >= 0) {
+            HadithSectionBounds bounds = getHadithSectionIndex(book).get(section);
+            if (bounds != null && bounds.lastHadithNumber == number
+                    && bounds.nextHadithNumber >= 0 && bounds.nextSection >= 0) {
+                String nextTitle = hadithSectionTitle(book.id, bounds.nextSection);
+                TextView next = new TextView(this);
+                next.setText("الباب التالي: " + (nextTitle.isEmpty()
+                        ? "الكتاب " + arabic(bounds.nextSection) : nextTitle));
+                next.setTextSize(14f);
+                next.setTypeface(null, Typeface.BOLD);
+                next.setGravity(Gravity.CENTER);
+                next.setPadding(dp(16), dp(13), dp(16), dp(13));
+                next.setBackgroundResource(R.drawable.bg_library_button);
+                next.setTextColor(resColor(R.color.white));
+                LinearLayout.LayoutParams nextParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                nextParams.setMargins(0, dp(18), 0, dp(8));
+                next.setLayoutParams(nextParams);
+                final int nextHadithNumber = bounds.nextHadithNumber;
+                next.setOnClickListener(v -> showHadith(book, nextHadithNumber));
+                body.addView(next);
+            }
+        }
 
         setScreen(view);
         checkNavItem(R.id.nav_hadiths);
