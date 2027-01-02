@@ -16,6 +16,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.widget.CheckBox;
 import android.widget.PopupWindow;
 import android.view.Gravity;
 import android.util.DisplayMetrics;
@@ -1513,7 +1514,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         TextView empty = view.findViewById(R.id.list_empty);
         recycler.setLayoutManager(new LinearLayoutManager(this));
         recycler.addItemDecoration(new DividerItemDecoration(this, DividerItemDecoration.VERTICAL));
-        recycler.setAdapter(new RowAdapter(rows));
+        recycler.setAdapter(new RowAdapter(rows, db));
         empty.setVisibility(rows.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
@@ -3441,6 +3442,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     ? (text.length() > 160 ? text.substring(0, 160) + "…" : text)
                     : heading;
             item.meta = row.optString(4);
+            item.readKind = "hadith";
+            item.readCollectionId = book.id;
+            item.readItemId = String.valueOf(hadithNumber);
             // Only the number is captured, not the row: a flat collection lists thousands
             // of hadiths, and holding every parsed row would keep the whole pack in memory.
             item.action = () -> showHadith(book, hadithNumber);
@@ -3539,6 +3543,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             hint.setPadding(0, 0, 0, dp(12));
             body.addView(hint);
         }
+
+        CheckBox readHadith = createReadCheckBox("hadith", book.id, String.valueOf(number));
+        LinearLayout.LayoutParams readHadithParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        readHadithParams.setMargins(0, 0, 0, dp(8));
+        body.addView(readHadith, readHadithParams);
 
         String grade = row.optString(4);
         String grader = row.optString(3);
@@ -5248,8 +5258,28 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         texts.addView(title);
 
         row.addView(texts);
+        if (!story.id.isEmpty()) {
+            CheckBox read = createReadCheckBox("story", "", story.id);
+            LinearLayout.LayoutParams readParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            readParams.setMargins(dp(8), 0, 0, 0);
+            row.addView(read, readParams);
+        }
         row.setOnClickListener(v -> showStory(story));
         return row;
+    }
+
+    private CheckBox createReadCheckBox(String kind, String collectionId, String itemId) {
+        CheckBox checkBox = new CheckBox(this);
+        checkBox.setText("مقروء");
+        checkBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        checkBox.setTextColor(resColor(R.color.sage));
+        checkBox.setButtonTintList(android.content.res.ColorStateList.valueOf(
+                resColor(R.color.gold_accent)));
+        checkBox.setChecked(db.isReadItemMarked(kind, collectionId, itemId));
+        checkBox.setOnCheckedChangeListener((button, marked) ->
+                db.setReadItemMarked(kind, collectionId, itemId, marked));
+        return checkBox;
     }
 
     private void showStory(Story story) {
@@ -5263,6 +5293,14 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         title.setTypeface(null, Typeface.BOLD);
         title.setLineSpacing(dp(4), 1f);
         content.addView(title);
+
+        if (!story.id.isEmpty()) {
+            CheckBox read = createReadCheckBox("story", "", story.id);
+            LinearLayout.LayoutParams readParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            readParams.setMargins(0, dp(2), 0, dp(8));
+            content.addView(read, readParams);
+        }
 
         TextView summary = storyLine(story.summary, 14f, R.color.cream);
         summary.setLineSpacing(dp(5), 1f);
@@ -7528,6 +7566,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         String title;
         String meta;
         String side;
+        String readKind;
+        String readCollectionId;
+        String readItemId;
         Runnable action;
         boolean nextBookButton;
     }
@@ -7625,7 +7666,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         private boolean seeding;
 
         DbHelper(Context context) {
-            super(context, "quran.db", null, 5);
+            super(context, "quran.db", null, 6);
             this.context = context;
             // the installed tables come first: the seed step below writes a row into one
             ensureTafsirInstalled();
@@ -7665,6 +7706,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             database.execSQL("CREATE UNIQUE INDEX index_bookmark_sura_ayah ON bookmark(sura, ayah, kind)");
             database.execSQL("CREATE TABLE reading_state (id INTEGER PRIMARY KEY, sura INTEGER NOT NULL,"
                     + " ayah INTEGER NOT NULL, page INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)");
+            database.execSQL("CREATE TABLE read_item (kind TEXT NOT NULL, collection_id TEXT NOT NULL,"
+                    + " item_id TEXT NOT NULL, PRIMARY KEY(kind, collection_id, item_id))");
             database.execSQL("CREATE TABLE page (id INTEGER PRIMARY KEY, juz INTEGER NOT NULL,"
                     + " first_sura INTEGER NOT NULL, last_sura INTEGER NOT NULL,"
                     + " first_ayah INTEGER NOT NULL, slots TEXT NOT NULL)");
@@ -7687,6 +7730,40 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 markExistingSeeds(database);
                 ensureSeeded(database);
             }
+            if (oldVersion < 6) {
+                database.execSQL("CREATE TABLE IF NOT EXISTS read_item (kind TEXT NOT NULL,"
+                        + " collection_id TEXT NOT NULL, item_id TEXT NOT NULL,"
+                        + " PRIMARY KEY(kind, collection_id, item_id))");
+            }
+        }
+
+        /** Persistent read checkmarks, scoped by story id or book id plus hadith number. */
+        boolean isReadItemMarked(String kind, String collectionId, String itemId) {
+            if (kind == null || collectionId == null || itemId == null || itemId.isEmpty()) {
+                return false;
+            }
+            try (Cursor cursor = getReadableDatabase().rawQuery(
+                    "SELECT 1 FROM read_item WHERE kind = ? AND collection_id = ? AND item_id = ? LIMIT 1",
+                    new String[]{kind, collectionId, itemId})) {
+                return cursor.moveToFirst();
+            }
+        }
+
+        void setReadItemMarked(String kind, String collectionId, String itemId, boolean marked) {
+            if (kind == null || collectionId == null || itemId == null || itemId.isEmpty()) {
+                return;
+            }
+            SQLiteDatabase database = getWritableDatabase();
+            String[] key = {kind, collectionId, itemId};
+            if (!marked) {
+                database.delete("read_item", "kind = ? AND collection_id = ? AND item_id = ?", key);
+                return;
+            }
+            ContentValues values = new ContentValues();
+            values.put("kind", kind);
+            values.put("collection_id", collectionId);
+            values.put("item_id", itemId);
+            database.insertWithOnConflict("read_item", null, values, SQLiteDatabase.CONFLICT_REPLACE);
         }
 
         /** أسباب النزول: one row per report, several books may report the same ayah. */
@@ -8571,9 +8648,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
     static class RowAdapter extends RecyclerView.Adapter<RowAdapter.VH> {
 
         private final List<Row> rows;
+        private final DbHelper db;
 
-        RowAdapter(List<Row> rows) {
+        RowAdapter(List<Row> rows, DbHelper db) {
             this.rows = rows;
+            this.db = db;
         }
 
         @NonNull
@@ -8591,6 +8670,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             holder.title.setText(row.title);
             holder.meta.setText(row.meta);
             holder.side.setText(row.side);
+            holder.readCheck.setOnCheckedChangeListener(null);
+            holder.readCheck.setVisibility(View.GONE);
+            holder.readCheck.setChecked(false);
             float density = holder.itemView.getResources().getDisplayMetrics().density;
             if (row.nextBookButton) {
                 holder.number.setVisibility(View.GONE);
@@ -8645,6 +8727,15 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 titleParams.setMarginStart(Math.round(14f * density));
                 titleColumn.setLayoutParams(titleParams);
             }
+            if (!row.nextBookButton && row.readKind != null && row.readCollectionId != null
+                    && row.readItemId != null && !row.readItemId.isEmpty()) {
+                holder.readCheck.setVisibility(View.VISIBLE);
+                holder.readCheck.setChecked(db.isReadItemMarked(
+                        row.readKind, row.readCollectionId, row.readItemId));
+                holder.readCheck.setOnCheckedChangeListener((button, marked) ->
+                        db.setReadItemMarked(row.readKind, row.readCollectionId,
+                                row.readItemId, marked));
+            }
             holder.itemView.setOnClickListener(v -> {
                 if (row.action != null) {
                     row.action.run();
@@ -8662,6 +8753,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             final TextView title;
             final TextView meta;
             final TextView side;
+            final CheckBox readCheck;
             final android.graphics.drawable.Drawable normalBackground;
 
             VH(View view) {
@@ -8671,6 +8763,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 title = view.findViewById(R.id.sura_name);
                 meta = view.findViewById(R.id.sura_meta);
                 side = view.findViewById(R.id.sura_side);
+                readCheck = view.findViewById(R.id.read_item_check);
             }
         }
     }
