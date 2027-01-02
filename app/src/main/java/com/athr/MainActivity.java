@@ -6288,6 +6288,24 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     lines.addView(row);
                 }
 
+                // A line is terminal when no later text line is on the same surah. Headers,
+                // basmala rows and empty slots do not count as text lines.
+                int nextSura = -1;
+                for (int i = lines.getChildCount() - 1; i >= 0; i--) {
+                    TextView row = textRow(lines.getChildAt(i));
+                    if (row == null || !(row.getTag() instanceof Line)) {
+                        continue;
+                    }
+                    Line line = (Line) row.getTag();
+                    if (line.ranges == null || line.ranges.length == 0) {
+                        continue;
+                    }
+                    int firstSura = line.ranges[0][2];
+                    int lastSura = line.ranges[line.ranges.length - 1][2];
+                    line.terminal = nextSura == -1 || lastSura != nextSura;
+                    nextSura = firstSura;
+                }
+
                 // The exact size and the exact stretch are applied in one pass just before
                 // the page is first drawn, when the frame has its real width. Both read the
                 // same number: the laid-out width of the line views, which is the frame's
@@ -6424,6 +6442,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                     thicken(row, strokePx);
 
+                    Line line = (Line) row.getTag();
+                    if (line.terminal) {
+                        // Keep a surah's last line and the page's last text line at natural
+                        // width; CENTER gravity centres that width without moving its spans.
+                        row.setLetterSpacing(0f);
+                        continue;
+                    }
                     measure.setTextSize(sizePx);
                     measure.setStrokeWidth(strokePx);
                     measure.setLetterSpacing(0f);
@@ -6680,6 +6705,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 int[][] ranges;
                 /** {start, end, sura, ayah, wordIndex} per rendered word, in reading order. */
                 int[][] words;
+                boolean terminal;
             }
 
             /**
