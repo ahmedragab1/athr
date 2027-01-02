@@ -3485,11 +3485,21 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         TextView title = view.findViewById(R.id.hadith_title);
         LinearLayout body = view.findViewById(R.id.hadith_body);
         final JSONArray[] found = new JSONArray[]{null};
+        final int[] previousHadith = new int[]{-1};
+        final int[] nextHadith = new int[]{-1};
+        final int[] lastHadith = new int[]{-1};
         forEachHadith(book.id, row -> {
-            if (row.optInt(0) == number) {
-                found[0] = row;
+            if (found[0] != null) {
+                nextHadith[0] = row.optInt(0, -1);
                 return false;
             }
+            int rowNumber = row.optInt(0, -1);
+            if (rowNumber == number) {
+                found[0] = row;
+                previousHadith[0] = lastHadith[0];
+                return true;
+            }
+            lastHadith[0] = rowNumber;
             return true;
         });
         if (found[0] == null) {
@@ -3509,6 +3519,26 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 ? book.nameAr + " · " + (sectionTitle.isEmpty()
                         ? "الكتاب " + arabic(section) : sectionTitle)
                 : book.nameAr);
+
+        StringBuilder swipeHint = new StringBuilder();
+        if (previousHadith[0] >= 0) {
+            swipeHint.append("اسحب لأعلى من بداية الحديث للسابق");
+        }
+        if (nextHadith[0] >= 0) {
+            if (swipeHint.length() > 0) {
+                swipeHint.append("   •   ");
+            }
+            swipeHint.append("اسحب لأسفل من نهاية الحديث للتالي");
+        }
+        if (swipeHint.length() > 0) {
+            TextView hint = new TextView(this);
+            hint.setText(swipeHint.toString());
+            hint.setTextSize(11f);
+            hint.setTextColor(resColor(R.color.sage));
+            hint.setGravity(Gravity.CENTER);
+            hint.setPadding(0, 0, 0, dp(12));
+            body.addView(hint);
+        }
 
         String grade = row.optString(4);
         String grader = row.optString(3);
@@ -3673,8 +3703,56 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             }
         }
 
+        attachHadithScrollNavigation(body.getParent() instanceof ScrollView
+                        ? (ScrollView) body.getParent() : null,
+                book, previousHadith[0], nextHadith[0]);
         setScreen(view);
         checkNavItem(R.id.nav_hadiths);
+    }
+
+    /**
+     * On the hadith detail screen, an edge swipe moves through the same book's file order.
+     * Swipes in the middle of a long hadith remain ordinary text scrolling.
+     */
+    private void attachHadithScrollNavigation(ScrollView scroll, HadithBook book,
+                                              int previousNumber, int nextNumber) {
+        if (scroll == null || (previousNumber < 0 && nextNumber < 0)) {
+            return;
+        }
+        final float[] downY = new float[1];
+        final int[] downScrollY = new int[1];
+        final int gestureDistance = dp(72);
+        final int edgeDistance = dp(24);
+        scroll.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                downY[0] = event.getY();
+                downScrollY[0] = scroll.getScrollY();
+                return false;
+            }
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                float deltaY = event.getY() - downY[0];
+                if (Math.abs(deltaY) < gestureDistance) {
+                    return false;
+                }
+                View content = scroll.getChildAt(0);
+                int bottom = content == null ? 0
+                        : Math.max(0, content.getHeight() - scroll.getHeight());
+                int currentY = scroll.getScrollY();
+                boolean startedAtTop = downScrollY[0] <= edgeDistance;
+                boolean stayedAtTop = currentY <= edgeDistance;
+                boolean startedAtBottom = downScrollY[0] >= bottom - edgeDistance;
+                boolean stayedAtBottom = currentY >= bottom - edgeDistance;
+                if (deltaY < 0 && previousNumber >= 0 && startedAtTop && stayedAtTop) {
+                    showHadith(book, previousNumber);
+                    return true;
+                }
+                if (deltaY > 0 && nextNumber >= 0 && startedAtBottom && stayedAtBottom) {
+                    showHadith(book, nextNumber);
+                    return true;
+                }
+            }
+            return false;
+        });
     }
 
     private void startHadithDownload(HadithBook book) {
