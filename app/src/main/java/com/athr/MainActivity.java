@@ -6529,15 +6529,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
              * shape of the harakat.
              */
             static final float EMBOLDEN = 0.035f;
-            /** Enlarge the fitted text while preserving the page's original row layout. */
-            static final float FONT_SIZE_MULTIPLIER = 1.08f;
-            /** Lines below this natural-width fill are too sparse to justify cleanly. */
-            static final float MIN_JUSTIFY_FILL = 0.90f;
+            /** Page 595 comparison size relative to the width-fitted base. */
+            static final float FONT_SIZE_MULTIPLIER = 1.20f;
 
             /**
-             * Sizes and thickens each text line, and justifies only rows already close to
-             * their full width. Every number comes from measuring the real text with the
-             * same paint the row draws with.
+             * Sizes and thickens each text line, then measures and justifies every ayah row
+             * to the page width without changing the stored line breaks.
              *
              * @return true when something changed and the page has to be laid out again
              */
@@ -6580,15 +6577,9 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 if (widest <= 0f) {
                     return false;
                 }
-                // First find the size whose widest natural line fits. Keep this value so the
-                // existing center/justify choices can be retained after the visible size bump.
+                // The size multiplier is relative to the naturally fitted size of the page.
                 float fittedSizePx = (width - edge) / (widest / 100f + EMBOLDEN);
                 fittedSizePx = Math.max(9f * density, Math.min(fittedSizePx, 23f * density));
-                float fittedStrokePx = fittedSizePx * EMBOLDEN;
-                float fittedTarget = width - fittedStrokePx - edge;
-
-                // The larger type is kept, but any row that would exceed the text box is
-                // measured and tightened with letter spacing before it is drawn.
                 float sizePx = Math.max(9f * density,
                         Math.min(fittedSizePx * FONT_SIZE_MULTIPLIER, 23f * density));
                 float strokePx = sizePx * EMBOLDEN;
@@ -6616,41 +6607,36 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                     thicken(row, strokePx);
 
-                    Line line = (Line) row.getTag();
-                    measure.setTextSize(fittedSizePx);
-                    measure.setStrokeWidth(fittedStrokePx);
-                    measure.setLetterSpacing(0f);
-                    float fittedNatural = drawnWidth(row.getText(), measure, width);
-
                     measure.setTextSize(sizePx);
                     measure.setStrokeWidth(strokePx);
                     measure.setLetterSpacing(0f);
                     float natural = drawnWidth(row.getText(), measure, width);
-                    boolean keepNatural = line.terminal
-                            || fittedNatural < fittedTarget * MIN_JUSTIFY_FILL;
-                    boolean adjustSpacing = !keepNatural || natural > target;
+                    float slack = target - natural;
                     float spacing = 0f;
-                    if (adjustSpacing) {
-                        // Measure one unit of letter spacing, then use positive spacing to
-                        // justify or negative spacing to keep the larger glyph run in bounds.
-                        float slack = target - natural;
-                        measure.setLetterSpacing(1f);
-                        float perUnit = drawnWidth(row.getText(), measure, width) - natural;
-                        if (perUnit > 0f) {
-                            spacing = slack / perUnit;
-                            for (int correction = 0; correction < 2; correction++) {
-                                measure.setLetterSpacing(spacing);
-                                float drawn = drawnWidth(row.getText(), measure, width);
-                                float drawnDelta = drawn - natural;
-                                if (Math.abs(drawn - target) <= 0.25f
-                                        || Math.abs(drawnDelta) <= 0.01f) {
-                                    break;
-                                }
-                                spacing *= slack / drawnDelta;
+                    // Every ayah row, including terminal and sparse rows, is measured against
+                    // the same target. Positive or negative tracking fills it without reflow.
+                    measure.setLetterSpacing(1f);
+                    float perUnit = drawnWidth(row.getText(), measure, width) - natural;
+                    if (perUnit > 0f) {
+                        spacing = slack / perUnit;
+                        for (int correction = 0; correction < 3; correction++) {
+                            measure.setLetterSpacing(spacing);
+                            float drawn = drawnWidth(row.getText(), measure, width);
+                            float drawnDelta = drawn - natural;
+                            if (Math.abs(drawn - target) <= 0.25f
+                                    || Math.abs(drawnDelta) <= 0.01f) {
+                                break;
                             }
+                            spacing *= slack / drawnDelta;
                         }
-                        measure.setLetterSpacing(0f);
+                        measure.setLetterSpacing(spacing);
+                        float verified = drawnWidth(row.getText(), measure, width);
+                        if (Math.abs(verified - target) > 0.25f
+                                && Math.abs(verified - natural) > 0.01f) {
+                            spacing *= slack / (verified - natural);
+                        }
                     }
+                    measure.setLetterSpacing(0f);
                     row.setLetterSpacing(spacing);
                 }
                 return true;
