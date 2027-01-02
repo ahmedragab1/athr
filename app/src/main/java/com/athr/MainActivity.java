@@ -6525,10 +6525,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
              * Synthetic emboldening, as a fraction of the text size. The KFGQPC Hafs
              * edition ships a single weight (OS/2 usWeightClass 400, no bold face), so
              * the letters are thickened by stroking their own outline. The stroke is
-             * about 1.8% of the size: enough to read as bolder, small enough that the
-             * harakat keep their shape instead of filling in.
+             * about 3.5% of the size: enough to read as bolder, while preserving the
+             * shape of the harakat.
              */
-            static final float EMBOLDEN = 0.018f;
+            static final float EMBOLDEN = 0.035f;
             /** Lines below this natural-width fill are too sparse to justify cleanly. */
             static final float MIN_JUSTIFY_FILL = 0.90f;
 
