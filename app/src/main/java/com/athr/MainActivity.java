@@ -3448,6 +3448,18 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         });
         if (scannedSections != null) {
             cacheHadithSectionIndex(book, scannedSections);
+            HadithSectionBounds bounds = scannedSections.get(section);
+            if (section >= 0 && bounds != null && bounds.nextSection >= 0
+                    && bounds.nextHadithNumber >= 0) {
+                Row nextBook = new Row();
+                nextBook.nextBookButton = true;
+                String nextTitle = hadithSectionTitle(book.id, bounds.nextSection);
+                nextBook.title = "الكتاب التالي: " + (nextTitle.isEmpty()
+                        ? "الكتاب " + arabic(bounds.nextSection) : nextTitle);
+                final int nextSection = bounds.nextSection;
+                nextBook.action = () -> showHadithList(book, nextSection);
+                rows.add(nextBook);
+            }
         }
         if (section < 0) {
             Log.d(TAG, "hadith flat list " + book.id + ": " + rows.size() + " hadiths");
@@ -6517,12 +6529,13 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
              * harakat keep their shape instead of filling in.
              */
             static final float EMBOLDEN = 0.018f;
+            /** Lines below this natural-width fill are too sparse to justify cleanly. */
+            static final float MIN_JUSTIFY_FILL = 0.90f;
 
             /**
-             * Sizes, thickens and stretches every text line against one width: the width
-             * the line views are actually laid out in. Every number comes from measuring
-             * the real text with the same paint the row draws with, so the drawn left
-             * edge of every line stays inside the inner box.
+             * Sizes and thickens each text line, and justifies only rows already close to
+             * their full width. Every number comes from measuring the real text with the
+             * same paint the row draws with.
              *
              * @return true when something changed and the page has to be laid out again
              */
@@ -6597,16 +6610,16 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     thicken(row, strokePx);
 
                     Line line = (Line) row.getTag();
-                    if (line.terminal) {
-                        // Keep a surah's last line and the page's last text line at natural
-                        // width; CENTER gravity centres that width without moving its spans.
-                        row.setLetterSpacing(0f);
-                        continue;
-                    }
                     measure.setTextSize(sizePx);
                     measure.setStrokeWidth(strokePx);
                     measure.setLetterSpacing(0f);
                     float natural = drawnWidth(row.getText(), measure, width);
+                    if (line.terminal || natural < target * MIN_JUSTIFY_FILL) {
+                        // Sparse rows stay at natural width; CENTER gravity centers the text
+                        // and keeps the ayah medallion attached to its normal end position.
+                        row.setLetterSpacing(0f);
+                        continue;
+                    }
                     float slack = target - natural;
                     float spacing = 0f;
                     if (slack > 0f) {
@@ -7310,7 +7323,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         String title;
         String meta;
         String side;
-        Runnable action;
+        boolean nextBookButton;
     }
 
     // ------------------------------------------------------------ tajweed
@@ -8372,6 +8385,60 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             holder.title.setText(row.title);
             holder.meta.setText(row.meta);
             holder.side.setText(row.side);
+            float density = holder.itemView.getResources().getDisplayMetrics().density;
+            if (row.nextBookButton) {
+                holder.number.setVisibility(View.GONE);
+                holder.meta.setVisibility(View.GONE);
+                holder.side.setVisibility(View.GONE);
+                holder.title.setGravity(Gravity.CENTER);
+                holder.title.setTextColor(androidx.core.content.res.ResourcesCompat.getColor(
+                        holder.itemView.getResources(), R.color.white, null));
+                holder.title.setTextSize(15f);
+                holder.title.setTypeface(null, Typeface.BOLD);
+                holder.itemView.setBackgroundResource(R.drawable.bg_library_button);
+                int horizontal = Math.round(16f * density);
+                int vertical = Math.round(14f * density);
+                holder.itemView.setPaddingRelative(horizontal, vertical, horizontal, vertical);
+                ViewGroup.MarginLayoutParams itemParams =
+                        (ViewGroup.MarginLayoutParams) holder.itemView.getLayoutParams();
+                int margin = Math.round(16f * density);
+                int verticalMargin = Math.round(8f * density);
+                itemParams.setMargins(margin, verticalMargin, margin, verticalMargin);
+                holder.itemView.setLayoutParams(itemParams);
+                LinearLayout titleColumn = (LinearLayout) holder.title.getParent();
+                LinearLayout.LayoutParams titleParams =
+                        (LinearLayout.LayoutParams) titleColumn.getLayoutParams();
+                titleParams.setMarginStart(0);
+                titleColumn.setLayoutParams(titleParams);
+            } else {
+                holder.number.setVisibility(View.VISIBLE);
+                holder.meta.setVisibility(View.VISIBLE);
+                holder.side.setVisibility(View.VISIBLE);
+                holder.title.setGravity(Gravity.TOP | Gravity.START);
+                holder.title.setTextColor(androidx.core.content.res.ResourcesCompat.getColor(
+                        holder.itemView.getResources(), R.color.cream, null));
+                holder.title.setTextSize(17f);
+                holder.title.setTypeface(null, Typeface.NORMAL);
+                holder.meta.setTextColor(androidx.core.content.res.ResourcesCompat.getColor(
+                        holder.itemView.getResources(), R.color.sage, null));
+                holder.side.setTextColor(androidx.core.content.res.ResourcesCompat.getColor(
+                        holder.itemView.getResources(), R.color.sage, null));
+                holder.number.setTextColor(androidx.core.content.res.ResourcesCompat.getColor(
+                        holder.itemView.getResources(), R.color.gold_bright, null));
+                holder.itemView.setBackground(holder.normalBackground);
+                int horizontal = Math.round(16f * density);
+                int vertical = Math.round(12f * density);
+                holder.itemView.setPaddingRelative(horizontal, vertical, horizontal, vertical);
+                ViewGroup.MarginLayoutParams itemParams =
+                        (ViewGroup.MarginLayoutParams) holder.itemView.getLayoutParams();
+                itemParams.setMargins(0, 0, 0, 0);
+                holder.itemView.setLayoutParams(itemParams);
+                LinearLayout titleColumn = (LinearLayout) holder.title.getParent();
+                LinearLayout.LayoutParams titleParams =
+                        (LinearLayout.LayoutParams) titleColumn.getLayoutParams();
+                titleParams.setMarginStart(Math.round(14f * density));
+                titleColumn.setLayoutParams(titleParams);
+            }
             holder.itemView.setOnClickListener(v -> {
                 if (row.action != null) {
                     row.action.run();
@@ -8389,9 +8456,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             final TextView title;
             final TextView meta;
             final TextView side;
+            final android.graphics.drawable.Drawable normalBackground;
 
             VH(View view) {
                 super(view);
+                normalBackground = view.getBackground();
                 number = view.findViewById(R.id.sura_number);
                 title = view.findViewById(R.id.sura_name);
                 meta = view.findViewById(R.id.sura_meta);
