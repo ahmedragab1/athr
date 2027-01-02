@@ -1564,10 +1564,10 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         RecyclerView list = view.findViewById(R.id.ayah_list);
         readerList = list;
         readerRefreshPending = false;
-        final LinearLayoutManager manager =
-                new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false);
+        final LinearLayoutManager manager = new ReaderLayoutManager(this);
         list.setLayoutManager(manager);
         PageAdapter adapter = new PageAdapter(db, tajweedColors, quranTypeface, this, list, tasmee3);
+        adapter.setLayerCenterPage(page);
         list.setAdapter(adapter);
         readerAdapter = adapter;
         adapter.restorePlaying(playingSura, playingAyah);
@@ -1649,6 +1649,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         Log.d(TAG, "settled on page " + shown);
                         if (shown != currentPage) {
                             currentPage = shown;
+                            adapter.setLayerCenterPage(shown);
                             savePage(shown);
                         }
                     }
@@ -6423,6 +6424,24 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         String nameAr;
     }
 
+    private static class ReaderLayoutManager extends LinearLayoutManager {
+        ReaderLayoutManager(Context context) {
+            super(context, LinearLayoutManager.HORIZONTAL, false);
+        }
+
+        @Override
+        protected void calculateExtraLayoutSpace(RecyclerView.State state,
+                                                 int[] extraLayoutSpace) {
+            super.calculateExtraLayoutSpace(state, extraLayoutSpace);
+            // Page items are viewport-wide, so this lays out two full pages on both sides.
+            int viewportWidth = Math.max(0,
+                    getWidth() - getPaddingLeft() - getPaddingRight());
+            int preloadWidth = viewportWidth * 2;
+            extraLayoutSpace[0] = preloadWidth;
+            extraLayoutSpace[1] = preloadWidth;
+        }
+    }
+
     // ------------------------------------------------------------- page rows
 
     static class PageAdapter extends RecyclerView.Adapter<PageAdapter.VH> {
@@ -6431,6 +6450,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         private final Map<Integer, Integer> colors;
         private final Typeface typeface;
         private final PageActions actions;
+        private final RecyclerView list;
         private final Tasmee3 tasmee3;
         /** ayah text split into words, keyed "sura:ayah"; the count the data uses. */
         private final Map<String, String[]> ayahWordCache = new HashMap<>();
@@ -6443,6 +6463,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         private int playingSura;
         private int playingAyah;
         private int playingPage;
+        private int layerCenterPage = 1;
 
         /** Marks the ayah being recited and repaints only the pages that changed. */
         void setPlaying(int sura, int ayah, int page) {
@@ -6487,7 +6508,30 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             this.colors = colors;
             this.typeface = typeface;
             this.actions = actions;
+            this.list = list;
             this.tasmee3 = tasmee3;
+        }
+
+        /** Keep hardware textures only for the current page and its two neighbors each way. */
+        void setLayerCenterPage(int page) {
+            if (page < 1 || page > getItemCount() || layerCenterPage == page) {
+                return;
+            }
+            layerCenterPage = page;
+            for (int i = 0; i < list.getChildCount(); i++) {
+                RecyclerView.ViewHolder childHolder = list.getChildViewHolder(list.getChildAt(i));
+                if (childHolder instanceof VH) {
+                    updatePageLayer((VH) childHolder);
+                }
+            }
+        }
+
+        private void updatePageLayer(VH holder) {
+            int position = holder.getBindingAdapterPosition();
+            boolean inWindow = position != RecyclerView.NO_POSITION
+                    && Math.abs(position + 1 - layerCenterPage) <= 2;
+            holder.pageFrame.setLayerType(inWindow
+                    ? View.LAYER_TYPE_HARDWARE : View.LAYER_TYPE_NONE, null);
         }
 
         @NonNull
@@ -6496,6 +6540,20 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             View view = LayoutInflater.from(parent.getContext())
                     .inflate(R.layout.item_page, parent, false);
             return new VH(view);
+        }
+
+        @Override
+        public void onViewAttachedToWindow(@NonNull VH holder) {
+            super.onViewAttachedToWindow(holder);
+            // Child invalidations and layout changes automatically refresh the cached layer.
+            updatePageLayer(holder);
+        }
+
+        @Override
+        public void onViewDetachedFromWindow(@NonNull VH holder) {
+            // Drop textures for detached or out-of-window pages to cap GPU cache memory.
+            holder.pageFrame.setLayerType(View.LAYER_TYPE_NONE, null);
+            super.onViewDetachedFromWindow(holder);
         }
 
         @Override
@@ -6561,6 +6619,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             private final TextView juz;
             private final TextView sura;
             private final LinearLayout lines;
+            private final View pageFrame;
             private final ArrayList<TextView> reusableTextRows = new ArrayList<>();
             private final ArrayList<LinearLayout> reusableBanners = new ArrayList<>();
             private final TextView footerPage;
@@ -6572,6 +6631,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 juz = view.findViewById(R.id.page_juz);
                 sura = view.findViewById(R.id.page_sura);
                 lines = view.findViewById(R.id.page_lines);
+                pageFrame = view.findViewById(R.id.page_frame);
                 footerPage = view.findViewById(R.id.page_number);
                 footerPrev = view.findViewById(R.id.page_prev);
                 footerNext = view.findViewById(R.id.page_next);
