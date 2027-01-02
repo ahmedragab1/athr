@@ -49,6 +49,7 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.StaticLayout;
 import android.text.style.ForegroundColorSpan;
+import android.text.style.ScaleXSpan;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewTreeObserver;
@@ -6529,16 +6530,18 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
              * shape of the harakat.
              */
             static final float EMBOLDEN = 0.035f;
-            /** Keep the largest naturally width-fitted size; no row needs negative tracking. */
-            static final float FONT_SIZE_MULTIPLIER = 1.00f;
-            /** Short rows keep their natural centered width instead of being stretched. */
-            static final float MIN_JUSTIFY_FILL = 0.85f;
-            /** Cap tracking so near-full rows do not look artificially spread. */
-            static final float MAX_POSITIVE_LETTER_SPACING = 0.05f;
+            /** Enlarge from the page's natural width-fitted base. */
+            static final float FONT_SIZE_MULTIPLIER = 1.10f;
+            /** Per-word-space expansion is bounded to avoid unnatural gaps. */
+            static final float MAX_WORD_SPACE_SCALE = 1.60f;
+            /** Keep a visible word gap before using the limited negative tracking fallback. */
+            static final float MIN_WORD_SPACE_SCALE = 0.25f;
+            /** Negative tracking is a last resort, capped to protect letter shapes. */
+            static final float MAX_NEGATIVE_LETTER_SPACING = -0.02f;
 
             /**
-             * Sizes and thickens each text line, then justifies near-full ayah rows only
-             * when modest positive tracking can fill them without changing line breaks.
+             * Sizes and thickens each text line, then fits it by scaling word spaces. Letter
+             * tracking is never positive and is slightly negative only when spaces alone cannot fit.
              *
              * @return true when something changed and the page has to be laid out again
              */
@@ -6576,7 +6579,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     if (row == null) {
                         continue;
                     }
-                    widest = Math.max(widest, drawnWidth(row.getText(), measure, width));
+                    Spannable normalized = prepareWordSpaceSpans(row);
+                    widest = Math.max(widest, drawnWidth(normalized, measure, width));
                 }
                 if (widest <= 0f) {
                     return false;
@@ -6611,56 +6615,136 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                     thicken(row, strokePx);
 
+                    Spannable spacedText = (Spannable) row.getText();
+                    int[] wordSpaces = wordSpaceStarts(spacedText);
                     measure.setTextSize(sizePx);
                     measure.setStrokeWidth(strokePx);
                     measure.setLetterSpacing(0f);
-                    float natural = drawnWidth(row.getText(), measure, width);
+                    float natural = drawnWidth(spacedText, measure, width);
+                    float wordSpaceScale = 1f;
+                    float letterSpacing = 0f;
+                    float perSpace = 0f;
+
+                    if (wordSpaces.length > 0) {
+                        setWordSpaceScale(spacedText, wordSpaces, MAX_WORD_SPACE_SCALE);
+                        float expanded = drawnWidth(spacedText, measure, width);
+                        setWordSpaceScale(spacedText, wordSpaces, 1f);
+                        perSpace = (expanded - natural) / (MAX_WORD_SPACE_SCALE - 1f);
+                    }
+
                     float slack = target - natural;
-                    float spacing = 0f;
-                    // Keep sparse rows natural and centered. Justify only near-full rows,
-                    // with modest positive tracking; never compress letters to make a row fit.
-                    if (natural >= target * MIN_JUSTIFY_FILL && slack > 0f) {
-                        measure.setLetterSpacing(1f);
-                        float perUnit = drawnWidth(row.getText(), measure, width) - natural;
-                        if (perUnit > 0f) {
-                            float candidate = slack / perUnit;
-                            if (candidate > 0f && candidate <= MAX_POSITIVE_LETTER_SPACING) {
-                                spacing = candidate;
-                                for (int correction = 0; correction < 3; correction++) {
-                                    measure.setLetterSpacing(spacing);
-                                    float drawn = drawnWidth(row.getText(), measure, width);
-                                    float drawnDelta = drawn - natural;
-                                    if (Math.abs(drawn - target) <= 0.25f
-                                            || Math.abs(drawnDelta) <= 0.01f) {
-                                        break;
-                                    }
-                                    float corrected = spacing * slack / drawnDelta;
-                                    if (corrected <= 0f
-                                            || corrected > MAX_POSITIVE_LETTER_SPACING) {
-                                        spacing = 0f;
-                                        break;
-                                    }
-                                    spacing = corrected;
-                                }
-                                if (spacing > 0f
-                                        && spacing <= MAX_POSITIVE_LETTER_SPACING) {
-                                    measure.setLetterSpacing(spacing);
-                                    float verified = drawnWidth(row.getText(), measure, width);
-                                    if (Math.abs(verified - target) > 0.25f
-                                            && Math.abs(verified - natural) > 0.01f) {
-                                        float corrected = spacing * slack / (verified - natural);
-                                        spacing = corrected > 0f
-                                                && corrected <= MAX_POSITIVE_LETTER_SPACING
-                                                ? corrected : 0f;
+                    if (perSpace > 0f && slack >= 0f) {
+                        float wantedScale = 1f + slack / perSpace;
+                        if (wantedScale <= MAX_WORD_SPACE_SCALE) {
+                            wordSpaceScale = Math.max(1f, wantedScale);
+                        }
+                        // If the row needs more than the word-space cap, leave it naturally
+                        // centered rather than creating an oversized gap.
+                    } else if (slack < 0f) {
+                        float wantedScale = perSpace > 0f ? 1f + slack / perSpace : -1f;
+                        if (wantedScale >= MIN_WORD_SPACE_SCALE && wantedScale <= 1f) {
+                            wordSpaceScale = wantedScale;
+                        } else {
+                            wordSpaceScale = MIN_WORD_SPACE_SCALE;
+                            setWordSpaceScale(spacedText, wordSpaces, wordSpaceScale);
+                            float atFloor = drawnWidth(spacedText, measure, width);
+                            if (atFloor > target) {
+                                measure.setLetterSpacing(MAX_NEGATIVE_LETTER_SPACING);
+                                float atLimit = drawnWidth(spacedText, measure, width);
+                                if (atLimit <= target && atFloor > atLimit) {
+                                    float fraction = (target - atFloor) / (atLimit - atFloor);
+                                    letterSpacing = MAX_NEGATIVE_LETTER_SPACING
+                                            * Math.max(0f, Math.min(1f, fraction));
+                                } else {
+                                    letterSpacing = MAX_NEGATIVE_LETTER_SPACING;
+                                    setWordSpaceScale(spacedText, wordSpaces, 0f);
+                                    float atZero = drawnWidth(spacedText, measure, width);
+                                    if (atZero <= target && perSpace > 0f) {
+                                        float low = 0f;
+                                        float high = MIN_WORD_SPACE_SCALE;
+                                        for (int pass = 0; pass < 8; pass++) {
+                                            float middle = (low + high) * 0.5f;
+                                            setWordSpaceScale(spacedText, wordSpaces, middle);
+                                            if (drawnWidth(spacedText, measure, width) <= target) {
+                                                low = middle;
+                                            } else {
+                                                high = middle;
+                                            }
+                                        }
+                                        wordSpaceScale = low;
+                                    } else {
+                                        wordSpaceScale = 0f;
+                                        Log.w(TAG, "Typography row cannot fit within spacing limits");
                                     }
                                 }
                             }
                         }
                     }
+
+                    setWordSpaceScale(spacedText, wordSpaces, wordSpaceScale);
                     measure.setLetterSpacing(0f);
-                    row.setLetterSpacing(spacing);
+                    if (letterSpacing < 0f) {
+                        float naturalAtScale = drawnWidth(spacedText, measure, width);
+                        measure.setLetterSpacing(MAX_NEGATIVE_LETTER_SPACING);
+                        float limitedAtScale = drawnWidth(spacedText, measure, width);
+                        if (limitedAtScale <= target && naturalAtScale > target
+                                && limitedAtScale < naturalAtScale) {
+                            float fraction = (target - naturalAtScale)
+                                    / (limitedAtScale - naturalAtScale);
+                            letterSpacing = MAX_NEGATIVE_LETTER_SPACING
+                                    * Math.max(0f, Math.min(1f, fraction));
+                        } else {
+                            letterSpacing = MAX_NEGATIVE_LETTER_SPACING;
+                        }
+                    }
+                    measure.setLetterSpacing(0f);
+                    row.setLetterSpacing(letterSpacing);
                 }
                 return true;
+            }
+
+            /** Copy the styled row into mutable text and remove any stale word-space scales. */
+            private static Spannable prepareWordSpaceSpans(TextView row) {
+                SpannableString copy = new SpannableString(row.getText());
+                ScaleXSpan[] previous = copy.getSpans(0, copy.length(), ScaleXSpan.class);
+                for (ScaleXSpan span : previous) {
+                    copy.removeSpan(span);
+                }
+                row.setText(copy, TextView.BufferType.SPANNABLE);
+                return (Spannable) row.getText();
+            }
+
+            /** Positions of ordinary inter-word spaces; medallion thin spaces are excluded. */
+            private static int[] wordSpaceStarts(CharSequence text) {
+                int count = 0;
+                for (int i = 0; i < text.length(); i++) {
+                    if (text.charAt(i) == ' ') {
+                        count++;
+                    }
+                }
+                int[] starts = new int[count];
+                int at = 0;
+                for (int i = 0; i < text.length(); i++) {
+                    if (text.charAt(i) == ' ') {
+                        starts[at++] = i;
+                    }
+                }
+                return starts;
+            }
+
+            /** Scale only ordinary spaces, preserving every glyph and existing style span. */
+            private static void setWordSpaceScale(Spannable text, int[] starts, float scale) {
+                ScaleXSpan[] previous = text.getSpans(0, text.length(), ScaleXSpan.class);
+                for (ScaleXSpan span : previous) {
+                    text.removeSpan(span);
+                }
+                if (Math.abs(scale - 1f) < 0.0001f) {
+                    return;
+                }
+                for (int start : starts) {
+                    text.setSpan(new ScaleXSpan(scale), start, start + 1,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
             }
 
             /** Thickens a row's letters by stroking their own outline. */
