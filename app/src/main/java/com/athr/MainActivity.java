@@ -6533,15 +6533,17 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             /** Enlarge from the page's natural width-fitted base. */
             static final float FONT_SIZE_MULTIPLIER = 1.10f;
             /** Per-word-space expansion is bounded to avoid unnatural gaps. */
-            static final float MAX_WORD_SPACE_SCALE = 1.60f;
+            static final float MAX_WORD_SPACE_SCALE = 6.00f;
+            /** Positive tracking is only a fallback after word spaces hit their cap. */
+            static final float MAX_POSITIVE_LETTER_SPACING = 0.02f;
             /** Keep a visible word gap before using the limited negative tracking fallback. */
             static final float MIN_WORD_SPACE_SCALE = 0.25f;
             /** Negative tracking is a last resort, capped to protect letter shapes. */
             static final float MAX_NEGATIVE_LETTER_SPACING = -0.02f;
 
             /**
-             * Sizes and thickens each text line, then fits it by scaling word spaces. Letter
-             * tracking is never positive and is slightly negative only when spaces alone cannot fit.
+             * Sizes and thickens each text line, then fits nonterminal rows by scaling word
+             * spaces. Letter tracking is only a capped fallback after word spaces hit their limit.
              *
              * @return true when something changed and the page has to be laid out again
              */
@@ -6617,6 +6619,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
                     Spannable spacedText = (Spannable) row.getText();
                     int[] wordSpaces = wordSpaceStarts(spacedText);
+                    Line line = (Line) row.getTag();
+                    if (line.terminal) {
+                        setWordSpaceScale(spacedText, wordSpaces, 1f);
+                        row.setLetterSpacing(0f);
+                        continue;
+                    }
                     measure.setTextSize(sizePx);
                     measure.setStrokeWidth(strokePx);
                     measure.setLetterSpacing(0f);
@@ -6624,6 +6632,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     float wordSpaceScale = 1f;
                     float letterSpacing = 0f;
                     float perSpace = 0f;
+                    boolean wordSpaceCapReached = false;
 
                     if (wordSpaces.length > 0) {
                         setWordSpaceScale(spacedText, wordSpaces, MAX_WORD_SPACE_SCALE);
@@ -6637,9 +6646,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         float wantedScale = 1f + slack / perSpace;
                         if (wantedScale <= MAX_WORD_SPACE_SCALE) {
                             wordSpaceScale = Math.max(1f, wantedScale);
+                        } else {
+                            wordSpaceScale = MAX_WORD_SPACE_SCALE;
+                            wordSpaceCapReached = true;
                         }
-                        // If the row needs more than the word-space cap, leave it naturally
-                        // centered rather than creating an oversized gap.
+                        // The line can still use a small positive tracking fallback below.
                     } else if (slack < 0f) {
                         float wantedScale = perSpace > 0f ? 1f + slack / perSpace : -1f;
                         if (wantedScale >= MIN_WORD_SPACE_SCALE && wantedScale <= 1f) {
@@ -6679,6 +6690,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                                 }
                             }
                         }
+                    } else if (slack > 0f) {
+                        wordSpaceCapReached = true;
                     }
 
                     setWordSpaceScale(spacedText, wordSpaces, wordSpaceScale);
@@ -6695,6 +6708,17 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                                     * Math.max(0f, Math.min(1f, fraction));
                         } else {
                             letterSpacing = MAX_NEGATIVE_LETTER_SPACING;
+                        }
+                    } else if (slack > 0f && wordSpaceCapReached) {
+                        float afterSpaces = drawnWidth(spacedText, measure, width);
+                        float remaining = target - afterSpaces;
+                        if (remaining > 0f) {
+                            measure.setLetterSpacing(1f);
+                            float perUnit = drawnWidth(spacedText, measure, width) - afterSpaces;
+                            if (perUnit > 0f) {
+                                letterSpacing = Math.min(MAX_POSITIVE_LETTER_SPACING,
+                                        remaining / perUnit);
+                            }
                         }
                     }
                     measure.setLetterSpacing(0f);
