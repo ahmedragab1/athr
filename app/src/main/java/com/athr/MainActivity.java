@@ -7323,6 +7323,7 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         String title;
         String meta;
         String side;
+        Runnable action;
         boolean nextBookButton;
     }
 
