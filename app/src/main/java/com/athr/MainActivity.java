@@ -29,6 +29,7 @@ import android.text.Layout;
 import android.text.TextPaint;
 import android.text.style.ReplacementSpan;
 import android.util.Log;
+import android.util.LruCache;
 import android.util.JsonReader;
 import android.util.TypedValue;
 import android.view.GestureDetector;
@@ -461,12 +462,19 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
      * moment the bookmark is added or removed.
      */
     private void refreshReaderPage() {
+        refreshReaderPage(false);
+    }
+
+    private void refreshReaderPage(boolean bookmarksChanged) {
         if (readerAdapter == null || readerList == null || container == null
                 || container.getChildCount() == 0) {
             return;
         }
         if (container.getChildAt(0).findViewById(R.id.ayah_list) == null) {
             return;
+        }
+        if (bookmarksChanged) {
+            readerAdapter.invalidateBookmarkContent();
         }
         readerRefreshPending = true;
         scheduleReaderRefresh();
@@ -2102,14 +2110,14 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             boolean saved = db.toggleBookmark(sura, ayah, 0);
             dialog.dismiss();
             toast(saved ? "حُفظت الآية في العلامات" : "أُزيلت الآية من العلامات");
-            refreshReaderPage();
+            refreshReaderPage(true);
         });
         view.findViewById(R.id.action_mark).setOnClickListener(v -> {
             boolean marked = db.toggleBookmark(sura, ayah, 1);
             dialog.dismiss();
             toast(marked ? "أُضيفت علامة للمراجعة" : "أُزيلت علامة المراجعة");
             // the mark draws the same ribbon as a save, so it has to repaint the page too
-            refreshReaderPage();
+            refreshReaderPage(true);
         });
         view.findViewById(R.id.action_copy).setOnClickListener(v -> {
             dialog.dismiss();
@@ -6426,6 +6434,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         private final Tasmee3 tasmee3;
         /** ayah text split into words, keyed "sura:ayah"; the count the data uses. */
         private final Map<String, String[]> ayahWordCache = new HashMap<>();
+        private final Map<Integer, PageData> pageDataCache = new HashMap<>();
+        private final Map<Integer, JSONArray> pageSlotsCache = new HashMap<>();
+        private final Map<Integer, Set<Integer>> bookmarkedAyahCache = new HashMap<>();
+        private final Map<Long, PageTypographyResult> typographyCache = new HashMap<>();
+        private final LruCache<Integer, VH.Line[]> pageLineCache = new LruCache<>(6);
 
         private int playingSura;
         private int playingAyah;
@@ -6434,8 +6447,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
         /** Marks the ayah being recited and repaints only the pages that changed. */
         void setPlaying(int sura, int ayah, int page) {
             int previous = playingPage;
-            Log.d(TAG, "adapter setPlaying " + sura + ":" + ayah + " page=" + page
-                    + " previous=" + previous);
             playingSura = sura;
             playingAyah = ayah;
             playingPage = page;
@@ -6489,8 +6500,53 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
         @Override
         public void onBindViewHolder(@NonNull VH holder, int position) {
-            holder.bind(db.page(position + 1), colors, typeface, actions, db, ayahWordCache,
+            int pageNumber = position + 1;
+            PageData data = pageDataCache.get(pageNumber);
+            if (data == null) {
+                data = db.page(pageNumber);
+                if (data != null) {
+                    pageDataCache.put(pageNumber, data);
+                }
+            }
+            if (data == null) {
+                return;
+            }
+            JSONArray slots = pageSlotsCache.get(pageNumber);
+            if (slots == null) {
+                try {
+                    slots = new JSONArray(data.slotsJson);
+                    pageSlotsCache.put(pageNumber, slots);
+                } catch (Exception broken) {
+                    return;
+                }
+            }
+            holder.bind(data, slots, pageLineCache, colors, typeface, actions, db, ayahWordCache,
+                    bookmarkedAyahCache, typographyCache,
                     playingSura, playingAyah, tasmee3);
+        }
+
+        void invalidateBookmarkContent() {
+            bookmarkedAyahCache.clear();
+            typographyCache.clear();
+            pageLineCache.evictAll();
+        }
+
+        static class PageTypographyResult {
+            final int childCount;
+            final float sizePx;
+            final float[] letterSpacings;
+            final int[][] wordSpaceStarts;
+            final ScaleXSpan[][] wordSpaceSpans;
+
+            PageTypographyResult(int childCount, float sizePx,
+                                 float[] letterSpacings, int[][] wordSpaceStarts,
+                                 ScaleXSpan[][] wordSpaceSpans) {
+                this.childCount = childCount;
+                this.sizePx = sizePx;
+                this.letterSpacings = letterSpacings;
+                this.wordSpaceStarts = wordSpaceStarts;
+                this.wordSpaceSpans = wordSpaceSpans;
+            }
         }
 
         @Override
@@ -6505,6 +6561,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             private final TextView juz;
             private final TextView sura;
             private final LinearLayout lines;
+            private final ArrayList<TextView> reusableTextRows = new ArrayList<>();
+            private final ArrayList<LinearLayout> reusableBanners = new ArrayList<>();
             private final TextView footerPage;
             private final TextView footerPrev;
             private final TextView footerNext;
@@ -6519,14 +6577,14 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 footerNext = view.findViewById(R.id.page_next);
             }
 
-            void bind(PageData data, Map<Integer, Integer> colors, Typeface typeface,
-                      PageActions actions, DbHelper db, Map<String, String[]> wordCache,
+            void bind(PageData data, JSONArray slots, LruCache<Integer, Line[]> pageLineCache,
+                      Map<Integer, Integer> colors, Typeface typeface, PageActions actions,
+                      DbHelper db, Map<String, String[]> wordCache,
+                      Map<Integer, Set<Integer>> bookmarkedBySura,
+                      Map<Long, PageTypographyResult> typographyCache,
                       int playingSura, int playingAyah, Tasmee3 tasmee3) {
-                if (data == null) {
+                if (data == null || slots == null) {
                     return;
-                }
-                if (playingSura != 0) {
-                    Log.d(TAG, "page bind: page=" + data.page + " playing=" + playingSura + ":" + playingAyah);
                 }
                 Context context = itemView.getContext();
                 float density = context.getResources().getDisplayMetrics().density;
@@ -6536,13 +6594,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 footerPage.setText(MainActivity.arabic(data.page) + " / ٦٠٤");
                 footerPrev.setOnClickListener(v -> actions.onPageNavigate(data.page - 1));
                 footerNext.setOnClickListener(v -> actions.onPageNavigate(data.page + 1));
-
-                JSONArray slots;
-                try {
-                    slots = new JSONArray(data.slotsJson);
-                } catch (Exception broken) {
-                    return;
-                }
 
                 // The lines fill the frame's inner box, so the width they are laid out in
                 // and the width they are justified against is one measured value, taken
@@ -6561,69 +6612,85 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         context.getResources(), R.color.bookmark_ribbon, null);
                 int maskColor = androidx.core.content.res.ResourcesCompat.getColor(
                         context.getResources(), R.color.ink, null);
-                final Map<Integer, Set<Integer>> bookmarkedBySura = new HashMap<>();
-                Log.d(TAG, "RIB page=" + data.page + " rows=" + slots.length());
+                int playingColor = androidx.core.content.res.ResourcesCompat.getColor(
+                        context.getResources(), R.color.green_soft, null);
+                Line[] cachedPageLines = pageLineCache.get(data.page);
+                boolean cacheMiss = cachedPageLines == null || cachedPageLines.length != slots.length();
+                if (cacheMiss) {
+                    cachedPageLines = new Line[slots.length()];
+                }
+                reusableTextRows.clear();
+                reusableBanners.clear();
+                for (int i = 0; i < lines.getChildCount(); i++) {
+                    View child = lines.getChildAt(i);
+                    if (child instanceof TextView) {
+                        reusableTextRows.add((TextView) child);
+                    } else if (child instanceof LinearLayout) {
+                        reusableBanners.add((LinearLayout) child);
+                    }
+                }
                 lines.removeAllViews();
+                int textRowIndex = 0;
+                int bannerIndex = 0;
                 for (int i = 0; i < slots.length(); i++) {
                     JSONArray slot = slots.optJSONArray(i);
                     String kind = slot == null ? "e" : slot.optString(0);
-                    TextView row = new TextView(context);
-                    row.setLayoutParams(new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-                    row.setGravity(android.view.Gravity.CENTER);
-                    row.setSingleLine(true);
-                    row.setIncludeFontPadding(false);
-                    row.setTextColor(ink);
+                    TextView row = null;
+                    if (!"h".equals(kind)) {
+                        row = textRowIndex < reusableTextRows.size()
+                                ? reusableTextRows.get(textRowIndex) : new TextView(context);
+                        textRowIndex++;
+                        row.setLayoutParams(new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                        row.setGravity(android.view.Gravity.CENTER);
+                        row.setSingleLine(true);
+                        row.setIncludeFontPadding(false);
+                        row.setTextColor(ink);
+                        row.setOnTouchListener(null);
+                        row.setTag(null);
+                        row.setLetterSpacing(0f);
+                    }
 
                     if ("t".equals(kind)) {
-                        Line line = buildLine(slot.optString(1), slot.optString(2),
-                                slot.optJSONArray(3), slot.optJSONArray(4), colors, medallion, sizePx,
-                                db, wordCache, playingSura, playingAyah,
-                                androidx.core.content.res.ResourcesCompat.getColor(
-                                        context.getResources(), R.color.green_soft, null),
-                                bookmarkedBySura, ribbonColor);
-                        int masked = tasmee3 != null && tasmee3.on
-                                ? maskHiddenWords(line, tasmee3, maskColor) : 0;
+                        Line baseLine = cachedPageLines[i];
+                        if (baseLine == null) {
+                            baseLine = buildLine(slot.optString(1), slot.optString(2),
+                                    slot.optJSONArray(3), slot.optJSONArray(4), colors, medallion,
+                                    sizePx, db, wordCache, bookmarkedBySura, ribbonColor);
+                            cachedPageLines[i] = baseLine;
+                        }
+                        Line line = copyLineForDisplay(baseLine, playingSura, playingAyah,
+                                playingColor, tasmee3, maskColor);
                         row.setTypeface(typeface);
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
-                        row.setText(line.text);
+                        row.setText(line.text, TextView.BufferType.SPANNABLE);
                         row.setTag(line);
-                        if (masked > 0) {
-                            Log.d(TAG, "TSM mask page=" + data.page + " words=" + masked);
-                        }
-                        // what the row actually carries, read back from the row itself, on
-                        // every row and whether or not a ribbon was asked for
-                        CharSequence set = row.getText();
-                        if (set instanceof Spanned) {
-                            Spanned spans = (Spanned) set;
-                            Log.d(TAG, "RIB row class=" + set.getClass().getSimpleName()
-                                    + " total=" + spans.getSpans(0, spans.length(), Object.class).length
-                                    + " ribbons=" + spans.getSpans(0, spans.length(),
-                                            BookmarkRibbonSpan.class).length
-                                    + " medallions=" + spans.getSpans(0, spans.length(),
-                                            AyahMedallionSpan.class).length);
-                        } else {
-                            Log.d(TAG, "RIB row NOT SPANNED class=" + set.getClass().getSimpleName());
-                        }
                     } else if ("h".equals(kind)) {
                         // The surah banner: a green band across the page with the name on a
                         // lighter cartouche in the middle. The name comes from the page data
                         // and the band fills the same inner width as the text lines, because
                         // it is laid out in the same column they are.
-                        LinearLayout band = new LinearLayout(context);
+                        LinearLayout band = bannerIndex < reusableBanners.size()
+                                ? reusableBanners.get(bannerIndex) : new LinearLayout(context);
+                        bannerIndex++;
                         band.setLayoutParams(new LinearLayout.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
                         band.setOrientation(LinearLayout.HORIZONTAL);
                         band.setGravity(android.view.Gravity.CENTER);
                         band.setBackgroundResource(R.drawable.sura_banner);
 
-                        TextView name = new TextView(context);
-                        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.WRAP_CONTENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT);
-                        nameParams.topMargin = Math.round(6 * density);
-                        nameParams.bottomMargin = Math.round(6 * density);
-                        name.setLayoutParams(nameParams);
+                        TextView name;
+                        if (band.getChildCount() == 0) {
+                            name = new TextView(context);
+                            LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT);
+                            nameParams.topMargin = Math.round(6 * density);
+                            nameParams.bottomMargin = Math.round(6 * density);
+                            band.addView(name, nameParams);
+                        } else {
+                            name = (TextView) band.getChildAt(0);
+                        }
                         name.setBackgroundResource(R.drawable.sura_cartouche);
                         name.setGravity(android.view.Gravity.CENTER);
                         name.setIncludeFontPadding(false);
@@ -6633,14 +6700,14 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         name.setTextSize(TypedValue.COMPLEX_UNIT_PX, 17f * density);
                         name.setTextColor(bannerInk);
                         name.setText("سُورَةُ " + slot.optString(1));
-                        band.addView(name);
-
                         lines.addView(band);
                         continue;
                     } else if ("b".equals(kind)) {
                         row.setTypeface(typeface);
                         row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx * 0.85f);
                         row.setText(BASMALA);
+                    } else {
+                        row.setText("");
                     }
                     lines.addView(row);
                 }
@@ -6661,6 +6728,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     int lastSura = line.ranges[line.ranges.length - 1][2];
                     line.terminal = nextSura == -1 || lastSura != nextSura;
                     nextSura = firstSura;
+                    if (cacheMiss && cachedPageLines[i] != null) {
+                        cachedPageLines[i].terminal = line.terminal;
+                    }
+                }
+                if (cacheMiss) {
+                    pageLineCache.put(data.page, cachedPageLines);
                 }
 
                 // The exact size and the exact stretch are applied in one pass just before
@@ -6686,7 +6759,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         }
                         pendingTypography = null;
                         // Dropping this frame keeps the provisional size off the screen.
-                        return !applyPageTypography(linesRef, frameRef, faceRef);
+                        return !applyPageTypography(linesRef, frameRef, faceRef,
+                                data.page, typographyCache);
                     }
                 };
                 pendingTypography = pending[0];
@@ -6704,7 +6778,8 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                             observer.removeOnPreDrawListener(pending[0]);
                         }
                         pendingTypography = null;
-                        applyPageTypography(linesRef, frameRef, faceRef);
+                        applyPageTypography(linesRef, frameRef, faceRef,
+                                data.page, typographyCache);
                     }
                 });
             }
@@ -6732,12 +6807,12 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             static final float MAX_NEGATIVE_LETTER_SPACING = -0.02f;
 
             /**
-             * Sizes and thickens each text line, then fits nonterminal rows by scaling word
-             * spaces. Letter tracking is only a capped fallback after word spaces hit their limit.
-             *
-             * @return true when something changed and the page has to be laid out again
+             * Sizes and fits a page once for its measured width, then reuses those values on
+             * later binds. The fast path applies cached scales and never builds StaticLayouts.
              */
-            static boolean applyPageTypography(LinearLayout lines, View frame, Typeface typeface) {
+            static boolean applyPageTypography(LinearLayout lines, View frame, Typeface typeface,
+                                               int pageNumber,
+                                               Map<Long, PageTypographyResult> cache) {
                 if (lines == null || lines.getChildCount() == 0) {
                     return false;
                 }
@@ -6752,11 +6827,15 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     return false;
                 }
 
-                float density = lines.getResources().getDisplayMetrics().density;
-                // Half a dp kept free at the edge, on top of the stroke, so anti-aliasing
-                // and pixel rounding can never put a glyph over the border.
-                float edge = 0.5f * density;
+                long key = (((long) pageNumber) << 32) | (width & 0xffffffffL);
+                PageTypographyResult cached = cache.get(key);
+                if (cached != null && cached.childCount == lines.getChildCount()) {
+                    applyCachedTypography(lines, cached);
+                    return true;
+                }
 
+                float density = lines.getResources().getDisplayMetrics().density;
+                float edge = 0.5f * density;
                 TextPaint measure = new TextPaint(Paint.ANTI_ALIAS_FLAG);
                 measure.setTypeface(typeface);
                 measure.setLetterSpacing(0f);
@@ -6765,31 +6844,37 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 measure.setTextSize(100f);
                 measure.setStrokeWidth(100f * EMBOLDEN);
 
+                int childCount = lines.getChildCount();
+                int[][] spacesByChild = new int[childCount][];
+                float[] naturalWidthsAt100 = new float[childCount];
                 float widest = 0f;
-                for (int i = 0; i < lines.getChildCount(); i++) {
+                for (int i = 0; i < childCount; i++) {
                     TextView row = textRow(lines.getChildAt(i));
                     if (row == null) {
                         continue;
                     }
                     Spannable normalized = prepareWordSpaceSpans(row);
-                    widest = Math.max(widest, drawnWidth(normalized, measure, width));
+                    spacesByChild[i] = wordSpaceStarts(normalized);
+                    float lineWidthAt100 = drawnWidth(normalized, measure, width);
+                    naturalWidthsAt100[i] = lineWidthAt100;
+                    widest = Math.max(widest, lineWidthAt100);
                 }
                 if (widest <= 0f) {
                     return false;
                 }
-                // The size multiplier is relative to the naturally fitted size of the page.
+
                 float fittedSizePx = (width - edge) / (widest / 100f + EMBOLDEN);
                 fittedSizePx = Math.max(9f * density, Math.min(fittedSizePx, 23f * density));
                 float sizePx = Math.max(9f * density,
                         Math.min(fittedSizePx * FONT_SIZE_MULTIPLIER, 23f * density));
                 float strokePx = sizePx * EMBOLDEN;
                 float target = width - strokePx - edge;
-
-                for (int i = 0; i < lines.getChildCount(); i++) {
+                float[] letterSpacings = new float[childCount];
+                ScaleXSpan[][] wordSpaceSpans = new ScaleXSpan[childCount][];
+                for (int i = 0; i < childCount; i++) {
                     View child = lines.getChildAt(i);
                     TextView row = textRow(child);
                     if (row == null) {
-                        // the basmala keeps the same proportion to the page text
                         if (child instanceof TextView) {
                             TextView other = (TextView) child;
                             if (BASMALA.contentEquals(other.getText())) {
@@ -6800,121 +6885,143 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         }
                         continue;
                     }
-                    String text = row.getText().toString();
-                    if (text.isEmpty()) {
+                    if (row.getText().length() == 0) {
                         continue;
                     }
                     row.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
                     thicken(row, strokePx);
 
                     Spannable spacedText = (Spannable) row.getText();
-                    int[] wordSpaces = wordSpaceStarts(spacedText);
+                    int[] wordSpaces = spacesByChild[i] == null
+                            ? new int[0] : spacesByChild[i];
                     Line line = (Line) row.getTag();
                     if (line.terminal) {
                         setWordSpaceScale(spacedText, wordSpaces, 1f);
                         row.setLetterSpacing(0f);
+                        wordSpaceSpans[i] = new ScaleXSpan[0];
                         continue;
                     }
+
                     measure.setTextSize(sizePx);
                     measure.setStrokeWidth(strokePx);
                     measure.setLetterSpacing(0f);
-                    float natural = drawnWidth(spacedText, measure, width);
-                    float wordSpaceScale = 1f;
+                    float natural = naturalWidthsAt100[i] * sizePx / 100f;
+                    float perSpace = wordSpaces.length == 0 ? 0f
+                            : measure.measureText(" ") * wordSpaces.length;
+                    float expanded = natural
+                            + perSpace * (MAX_WORD_SPACE_SCALE - 1f);
+
+                    float scale = 1f;
                     float letterSpacing = 0f;
-                    float perSpace = 0f;
-                    boolean wordSpaceCapReached = false;
-
-                    if (wordSpaces.length > 0) {
-                        setWordSpaceScale(spacedText, wordSpaces, MAX_WORD_SPACE_SCALE);
-                        float expanded = drawnWidth(spacedText, measure, width);
-                        setWordSpaceScale(spacedText, wordSpaces, 1f);
-                        perSpace = (expanded - natural) / (MAX_WORD_SPACE_SCALE - 1f);
-                    }
-
                     float slack = target - natural;
-                    if (perSpace > 0f && slack >= 0f) {
+                    if (slack > 0f && perSpace > 0f) {
                         float wantedScale = 1f + slack / perSpace;
                         if (wantedScale <= MAX_WORD_SPACE_SCALE) {
-                            wordSpaceScale = Math.max(1f, wantedScale);
+                            scale = Math.max(1f, wantedScale);
                         } else {
-                            wordSpaceScale = MAX_WORD_SPACE_SCALE;
-                            wordSpaceCapReached = true;
-                        }
-                        // The line can still use a small positive tracking fallback below.
-                    } else if (slack < 0f) {
-                        float wantedScale = perSpace > 0f ? 1f + slack / perSpace : -1f;
-                        if (wantedScale >= MIN_WORD_SPACE_SCALE && wantedScale <= 1f) {
-                            wordSpaceScale = wantedScale;
-                        } else {
-                            wordSpaceScale = MIN_WORD_SPACE_SCALE;
-                            setWordSpaceScale(spacedText, wordSpaces, wordSpaceScale);
-                            float atFloor = drawnWidth(spacedText, measure, width);
-                            if (atFloor > target) {
-                                measure.setLetterSpacing(MAX_NEGATIVE_LETTER_SPACING);
-                                float atLimit = drawnWidth(spacedText, measure, width);
-                                if (atLimit <= target && atFloor > atLimit) {
-                                    float fraction = (target - atFloor) / (atLimit - atFloor);
-                                    letterSpacing = MAX_NEGATIVE_LETTER_SPACING
-                                            * Math.max(0f, Math.min(1f, fraction));
-                                } else {
-                                    letterSpacing = MAX_NEGATIVE_LETTER_SPACING;
-                                    setWordSpaceScale(spacedText, wordSpaces, 0f);
-                                    float atZero = drawnWidth(spacedText, measure, width);
-                                    if (atZero <= target && perSpace > 0f) {
-                                        float low = 0f;
-                                        float high = MIN_WORD_SPACE_SCALE;
-                                        for (int pass = 0; pass < 8; pass++) {
-                                            float middle = (low + high) * 0.5f;
-                                            setWordSpaceScale(spacedText, wordSpaces, middle);
-                                            if (drawnWidth(spacedText, measure, width) <= target) {
-                                                low = middle;
-                                            } else {
-                                                high = middle;
-                                            }
-                                        }
-                                        wordSpaceScale = low;
-                                    } else {
-                                        wordSpaceScale = 0f;
-                                        Log.w(TAG, "Typography row cannot fit within spacing limits");
-                                    }
+                            scale = MAX_WORD_SPACE_SCALE;
+                            float remaining = target - expanded;
+                            if (remaining > 0f) {
+                                setWordSpaceScale(spacedText, wordSpaces, scale);
+                                measure.setLetterSpacing(1f);
+                                float perUnit = drawnWidth(spacedText, measure, width) - expanded;
+                                if (perUnit > 0f) {
+                                    letterSpacing = Math.min(MAX_POSITIVE_LETTER_SPACING,
+                                            remaining / perUnit);
                                 }
                             }
                         }
-                    } else if (slack > 0f) {
-                        wordSpaceCapReached = true;
-                    }
-
-                    setWordSpaceScale(spacedText, wordSpaces, wordSpaceScale);
-                    measure.setLetterSpacing(0f);
-                    if (letterSpacing < 0f) {
-                        float naturalAtScale = drawnWidth(spacedText, measure, width);
-                        measure.setLetterSpacing(MAX_NEGATIVE_LETTER_SPACING);
-                        float limitedAtScale = drawnWidth(spacedText, measure, width);
-                        if (limitedAtScale <= target && naturalAtScale > target
-                                && limitedAtScale < naturalAtScale) {
-                            float fraction = (target - naturalAtScale)
-                                    / (limitedAtScale - naturalAtScale);
-                            letterSpacing = MAX_NEGATIVE_LETTER_SPACING
-                                    * Math.max(0f, Math.min(1f, fraction));
+                    } else if (slack < 0f) {
+                        if (perSpace > 0f) {
+                            float wantedScale = 1f + slack / perSpace;
+                            if (wantedScale >= MIN_WORD_SPACE_SCALE) {
+                                scale = wantedScale;
+                            } else {
+                                scale = MIN_WORD_SPACE_SCALE;
+                                setWordSpaceScale(spacedText, wordSpaces, scale);
+                                float atFloor = natural + perSpace * (scale - 1f);
+                                if (atFloor > target) {
+                                    measure.setLetterSpacing(MAX_NEGATIVE_LETTER_SPACING);
+                                    float atFloorWithTracking = drawnWidth(
+                                            spacedText, measure, width);
+                                    if (atFloorWithTracking <= target
+                                            && atFloor > atFloorWithTracking) {
+                                        float fraction = (target - atFloor)
+                                                / (atFloorWithTracking - atFloor);
+                                        letterSpacing = MAX_NEGATIVE_LETTER_SPACING
+                                                * Math.max(0f, Math.min(1f, fraction));
+                                    } else if (atFloorWithTracking > target) {
+                                        setWordSpaceScale(spacedText, wordSpaces, 0f);
+                                        float atZeroWithTracking = drawnWidth(
+                                                spacedText, measure, width);
+                                        if (atZeroWithTracking <= target
+                                                && atFloorWithTracking > atZeroWithTracking) {
+                                            float fraction = (target - atZeroWithTracking)
+                                                    / (atFloorWithTracking - atZeroWithTracking);
+                                            scale = MIN_WORD_SPACE_SCALE
+                                                    * Math.max(0f, Math.min(1f, fraction));
+                                        } else {
+                                            scale = 0f;
+                                        }
+                                        letterSpacing = MAX_NEGATIVE_LETTER_SPACING;
+                                    }
+                                }
+                            }
                         } else {
-                            letterSpacing = MAX_NEGATIVE_LETTER_SPACING;
-                        }
-                    } else if (slack > 0f && wordSpaceCapReached) {
-                        float afterSpaces = drawnWidth(spacedText, measure, width);
-                        float remaining = target - afterSpaces;
-                        if (remaining > 0f) {
-                            measure.setLetterSpacing(1f);
-                            float perUnit = drawnWidth(spacedText, measure, width) - afterSpaces;
-                            if (perUnit > 0f) {
-                                letterSpacing = Math.min(MAX_POSITIVE_LETTER_SPACING,
-                                        remaining / perUnit);
+                            measure.setLetterSpacing(MAX_NEGATIVE_LETTER_SPACING);
+                            float atLimit = drawnWidth(spacedText, measure, width);
+                            if (atLimit <= target && natural > atLimit) {
+                                float fraction = (target - natural) / (atLimit - natural);
+                                letterSpacing = MAX_NEGATIVE_LETTER_SPACING
+                                        * Math.max(0f, Math.min(1f, fraction));
+                            } else {
+                                letterSpacing = MAX_NEGATIVE_LETTER_SPACING;
                             }
                         }
                     }
+
+                    ScaleXSpan[] wordSpans = makeWordSpaceSpans(wordSpaces.length, scale);
+                    applyWordSpaceSpans(spacedText, wordSpaces, wordSpans);
                     measure.setLetterSpacing(0f);
                     row.setLetterSpacing(letterSpacing);
+                    letterSpacings[i] = letterSpacing;
+                    wordSpaceSpans[i] = wordSpans;
                 }
+                PageTypographyResult result = new PageTypographyResult(childCount, sizePx,
+                        letterSpacings, spacesByChild, wordSpaceSpans);
+                cache.put(key, result);
                 return true;
+            }
+
+            private static void applyCachedTypography(LinearLayout lines,
+                                                     PageTypographyResult result) {
+                float strokePx = result.sizePx * EMBOLDEN;
+                for (int i = 0; i < result.childCount; i++) {
+                    View child = lines.getChildAt(i);
+                    TextView row = textRow(child);
+                    if (row == null) {
+                        if (child instanceof TextView) {
+                            TextView other = (TextView) child;
+                            if (BASMALA.contentEquals(other.getText())) {
+                                float small = result.sizePx * 0.85f;
+                                other.setTextSize(TypedValue.COMPLEX_UNIT_PX, small);
+                                thicken(other, small * EMBOLDEN);
+                            }
+                        }
+                        continue;
+                    }
+                    if (row.getText().length() == 0) {
+                        continue;
+                    }
+                    row.setTextSize(TypedValue.COMPLEX_UNIT_PX, result.sizePx);
+                    thicken(row, strokePx);
+                    Spannable text = (Spannable) row.getText();
+                    int[] spaces = result.wordSpaceStarts[i];
+                    ScaleXSpan[] spans = result.wordSpaceSpans[i];
+                    applyWordSpaceSpans(text, spaces == null ? new int[0] : spaces,
+                            spans == null ? new ScaleXSpan[0] : spans);
+                    row.setLetterSpacing(result.letterSpacings[i]);
+                }
             }
 
             /** Copy the styled row into mutable text and remove any stale word-space scales. */
@@ -6946,6 +7053,33 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 return starts;
             }
 
+            private static ScaleXSpan[] makeWordSpaceSpans(int count, float scale) {
+                if (count == 0 || Math.abs(scale - 1f) < 0.0001f) {
+                    return new ScaleXSpan[0];
+                }
+                ScaleXSpan[] spans = new ScaleXSpan[count];
+                for (int i = 0; i < count; i++) {
+                    spans[i] = new ScaleXSpan(scale);
+                }
+                return spans;
+            }
+
+            private static void applyWordSpaceSpans(Spannable text, int[] starts,
+                                                    ScaleXSpan[] spans) {
+                ScaleXSpan[] previous = text.getSpans(0, text.length(), ScaleXSpan.class);
+                for (ScaleXSpan span : previous) {
+                    text.removeSpan(span);
+                }
+                int count = Math.min(starts.length, spans.length);
+                for (int i = 0; i < count; i++) {
+                    int start = starts[i];
+                    if (start >= 0 && start + 1 <= text.length()) {
+                        text.setSpan(spans[i], start, start + 1,
+                                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                }
+            }
+
             /** Scale only ordinary spaces, preserving every glyph and existing style span. */
             private static void setWordSpaceScale(Spannable text, int[] starts, float scale) {
                 ScaleXSpan[] previous = text.getSpans(0, text.length(), ScaleXSpan.class);
@@ -6967,6 +7101,33 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 paint.setStyle(Paint.Style.FILL_AND_STROKE);
                 paint.setStrokeJoin(Paint.Join.ROUND);
                 paint.setStrokeWidth(Math.max(0f, strokePx));
+            }
+
+            static Line copyLineForDisplay(Line source, int playingSura, int playingAyah,
+                                           int playingColor, Tasmee3 tasmee3, int maskColor) {
+                Line display = new Line();
+                display.text = new SpannableString(source.text);
+                display.ranges = source.ranges;
+                display.words = source.words;
+                display.terminal = source.terminal;
+                if (playingSura != 0 && display.ranges != null) {
+                    for (int[] range : display.ranges) {
+                        if (range[2] == playingSura && range[3] == playingAyah) {
+                            int from = Math.max(0, range[0]);
+                            int to = Math.min(range[1] + 1, display.text.length());
+                            if (to > from) {
+                                ((Spannable) display.text).setSpan(
+                                        new android.text.style.BackgroundColorSpan(playingColor),
+                                        from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            }
+                            break;
+                        }
+                    }
+                }
+                if (tasmee3 != null && tasmee3.on) {
+                    maskHiddenWords(display, tasmee3, maskColor);
+                }
+                return display;
             }
 
             /**
@@ -7200,7 +7361,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             static Line buildLine(String text, String packed, JSONArray segments, JSONArray badges,
                                   Map<Integer, Integer> colors, int badgeColor, float sizePx,
                                   DbHelper db, Map<String, String[]> wordCache,
-                                  int playingSura, int playingAyah, int playingColor,
                                   Map<Integer, Set<Integer>> bookmarkedBySura, int ribbonColor) {
                 Line out = new Line();
                 int count = segments == null ? 0 : segments.length();
@@ -7233,8 +7393,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                         if (marks == null) {
                             marks = db.bookmarkedAyahs(badgeSura);
                             bookmarkedBySura.put(badgeSura, marks);
-                            Log.d(TAG, "RIB lookup sura=" + badgeSura + " marked=" + marks.size()
-                                    + (marks.isEmpty() ? " EMPTY" : " keys=" + keysOf(marks)));
                         }
                         marked = marks.contains(badgeAyah);
                     }
@@ -7311,8 +7469,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
                 int[][] ranges = new int[count][];
                 int filled = 0;
-                int highlightFrom = -1;
-                int highlightTo = -1;
                 for (int i = 0; i < count; i++) {
                     JSONArray segment = segments.optJSONArray(i);
                     if (segment == null || segment.length() < 4) {
@@ -7326,10 +7482,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     int rangeSura = segment.optInt(2);
                     int rangeAyah = segment.optInt(3);
                     ranges[filled++] = new int[]{from, to, rangeSura, rangeAyah};
-                    if (playingSura != 0 && rangeSura == playingSura && rangeAyah == playingAyah) {
-                        highlightFrom = from;
-                        highlightTo = Math.min(to + 1, spannable.length());
-                    }
                 }
                 out.ranges = new int[filled][];
                 System.arraycopy(ranges, 0, out.ranges, 0, filled);
@@ -7338,28 +7490,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 for (int[] ribbon : ribbonAt) {
                     spannable.setSpan(new BookmarkRibbonSpan(ribbonColor), ribbon[0], ribbon[0] + 1,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                }
-                StringBuilder lineAyahs = new StringBuilder();
-                for (int i = 0; i < filled; i++) {
-                    if (lineAyahs.length() > 0) {
-                        lineAyahs.append(',');
-                    }
-                    lineAyahs.append(ranges[i][2]).append(':').append(ranges[i][3]);
-                }
-                StringBuilder ribbonKeys = new StringBuilder();
-                for (int[] ribbon : ribbonAt) {
-                    if (ribbonKeys.length() > 0) {
-                        ribbonKeys.append(',');
-                    }
-                    ribbonKeys.append(ribbon[1] / 1000).append(':').append(ribbon[1] % 1000)
-                            .append('@').append(ribbon[0]);
-                }
-                Log.d(TAG, "RIB line ayahs=[" + lineAyahs + "] ribbons=" + ribbonAt.size()
-                        + (ribbonAt.isEmpty() ? "" : " keys=" + ribbonKeys));
-                if (highlightFrom >= 0 && highlightTo > highlightFrom) {
-                    // the ayah being recited, marked behind its own words
-                    spannable.setSpan(new android.text.style.BackgroundColorSpan(playingColor),
-                            highlightFrom, highlightTo, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
                 out.text = spannable;
                 out.words = buildWordSpans(text, segments, insertAt, placed, db, wordCache);
@@ -7382,23 +7512,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                     }
                 }
                 return found;
-            }
-
-            private static String keysOf(Set<Integer> values) {
-                StringBuilder out = new StringBuilder();
-                int seen = 0;
-                for (Integer value : values) {
-                    if (seen == 12) {
-                        out.append(",...");
-                        break;
-                    }
-                    if (seen > 0) {
-                        out.append(',');
-                    }
-                    out.append(value);
-                    seen++;
-                }
-                return out.toString();
             }
 
             private static int shiftFor(int offset, int[] ends, int count) {
