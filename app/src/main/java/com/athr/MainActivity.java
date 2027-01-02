@@ -3476,7 +3476,11 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
 
     private void showHadith(HadithBook book, int number) {
         exitFullScreen();
-        View view = inflate(R.layout.screen_hadith);
+        View contentView = inflate(R.layout.screen_hadith);
+        HadithSwipeContainer view = new HadithSwipeContainer(this);
+        view.setBackgroundColor(resColor(R.color.app_bg));
+        view.addView(contentView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         view.setTag(new HadithNavState(HADITH_NAV_DETAIL, book, -1));
         TextView back = view.findViewById(R.id.hadith_back);
         back.setOnClickListener(v -> {
@@ -3523,26 +3527,6 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
                 ? book.nameAr + " · " + (sectionTitle.isEmpty()
                         ? "الكتاب " + arabic(section) : sectionTitle)
                 : book.nameAr);
-
-        StringBuilder swipeHint = new StringBuilder();
-        if (previousHadith[0] >= 0) {
-            swipeHint.append("اسحب لأعلى من بداية الحديث للسابق");
-        }
-        if (nextHadith[0] >= 0) {
-            if (swipeHint.length() > 0) {
-                swipeHint.append("   •   ");
-            }
-            swipeHint.append("اسحب لأسفل من نهاية الحديث للتالي");
-        }
-        if (swipeHint.length() > 0) {
-            TextView hint = new TextView(this);
-            hint.setText(swipeHint.toString());
-            hint.setTextSize(11f);
-            hint.setTextColor(resColor(R.color.sage));
-            hint.setGravity(Gravity.CENTER);
-            hint.setPadding(0, 0, 0, dp(12));
-            body.addView(hint);
-        }
 
         CheckBox readHadith = createReadCheckBox("hadith", book.id, String.valueOf(number));
         LinearLayout.LayoutParams readHadithParams = new LinearLayout.LayoutParams(
@@ -3713,56 +3697,146 @@ public class MainActivity extends AppCompatActivity implements AyahActions, Page
             }
         }
 
-        attachHadithScrollNavigation(body.getParent() instanceof ScrollView
-                        ? (ScrollView) body.getParent() : null,
-                book, previousHadith[0], nextHadith[0]);
+        attachHadithSwipeNavigation((HadithSwipeContainer) view,
+                previousHadith[0], nextHadith[0],
+                () -> showHadith(book, previousHadith[0]),
+                () -> showHadith(book, nextHadith[0]));
         setScreen(view);
         checkNavItem(R.id.nav_hadiths);
     }
 
     /**
-     * On the hadith detail screen, an edge swipe moves through the same book's file order.
-     * Swipes in the middle of a long hadith remain ordinary text scrolling.
+     * Horizontal page-like swipes through the current book's file order. The custom
+     * container intercepts only clearly horizontal drags, leaving the long reading scroll
+     * vertical and ordinary. A release must still be beyond the commit distance.
      */
-    private void attachHadithScrollNavigation(ScrollView scroll, HadithBook book,
-                                              int previousNumber, int nextNumber) {
-        if (scroll == null || (previousNumber < 0 && nextNumber < 0)) {
+    private void attachHadithSwipeNavigation(HadithSwipeContainer container,
+                                             int previousNumber, int nextNumber,
+                                             Runnable previousAction, Runnable nextAction) {
+        if (container == null || (previousNumber < 0 && nextNumber < 0)) {
             return;
         }
-        final float[] downY = new float[1];
-        final int[] downScrollY = new int[1];
-        final int gestureDistance = dp(72);
-        final int edgeDistance = dp(24);
-        scroll.setOnTouchListener((view, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                downY[0] = event.getY();
-                downScrollY[0] = scroll.getScrollY();
-                return false;
+        TextView arrow = new TextView(this);
+        arrow.setTextSize(38f);
+        arrow.setTextColor(resColor(R.color.gold_bright));
+        arrow.setTypeface(null, Typeface.BOLD);
+        arrow.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable background =
+                new android.graphics.drawable.GradientDrawable();
+        background.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        background.setColor(Color.argb(190, 28, 35, 30));
+        arrow.setBackground(background);
+        arrow.setVisibility(View.GONE);
+        FrameLayout.LayoutParams arrowParams = new FrameLayout.LayoutParams(dp(68), dp(68),
+                Gravity.CENTER_VERTICAL | Gravity.RIGHT);
+        arrowParams.rightMargin = dp(18);
+        container.addView(arrow, arrowParams);
+        arrow.bringToFront();
+        container.setNavigation(previousNumber >= 0, nextNumber >= 0,
+                previousAction, nextAction, arrow, dp(18), dp(72));
+    }
+
+    /** The hadith page root, which watches gestures without intercepting vertical scrolling. */
+    public static class HadithSwipeContainer extends FrameLayout {
+        private float downX;
+        private float downY;
+        private boolean trackingHorizontal;
+        private boolean canPrevious;
+        private boolean canNext;
+        private int touchSlop;
+        private int commitDistance;
+        private int arrowInset;
+        private Runnable previousAction;
+        private Runnable nextAction;
+        private TextView arrow;
+
+        public HadithSwipeContainer(Context context) {
+            super(context);
+            float density = context.getResources().getDisplayMetrics().density;
+            touchSlop = Math.round(18f * density);
+            commitDistance = Math.round(72f * density);
+            setClickable(true);
+        }
+
+        void setNavigation(boolean canPrevious, boolean canNext,
+                           Runnable previousAction, Runnable nextAction,
+                           TextView arrow, int arrowInset, int commitDistance) {
+            this.canPrevious = canPrevious;
+            this.canNext = canNext;
+            this.previousAction = previousAction;
+            this.nextAction = nextAction;
+            this.arrow = arrow;
+            this.arrowInset = arrowInset;
+            this.commitDistance = commitDistance;
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downX = event.getX();
+                downY = event.getY();
+                trackingHorizontal = false;
+                hideArrow();
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                float dx = event.getX() - downX;
+                float dy = event.getY() - downY;
+                if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy) * 1.2f
+                        && hasDestination(dx)) {
+                    trackingHorizontal = true;
+                    updateArrow(dx);
+                } else {
+                    hideArrow();
+                }
             }
-            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                float deltaY = event.getY() - downY[0];
-                if (Math.abs(deltaY) < gestureDistance) {
-                    return false;
+
+            boolean handled = super.dispatchTouchEvent(event);
+            if (action == MotionEvent.ACTION_UP) {
+                float dx = event.getX() - downX;
+                float dy = event.getY() - downY;
+                boolean commit = trackingHorizontal && Math.abs(dx) >= commitDistance
+                        && Math.abs(dx) > Math.abs(dy) * 1.2f && hasDestination(dx);
+                Runnable destination = dx > 0 ? previousAction : nextAction;
+                hideArrow();
+                trackingHorizontal = false;
+                if (commit && destination != null) {
+                    post(destination);
                 }
-                View content = scroll.getChildAt(0);
-                int bottom = content == null ? 0
-                        : Math.max(0, content.getHeight() - scroll.getHeight());
-                int currentY = scroll.getScrollY();
-                boolean startedAtTop = downScrollY[0] <= edgeDistance;
-                boolean stayedAtTop = currentY <= edgeDistance;
-                boolean startedAtBottom = downScrollY[0] >= bottom - edgeDistance;
-                boolean stayedAtBottom = currentY >= bottom - edgeDistance;
-                if (deltaY < 0 && previousNumber >= 0 && startedAtTop && stayedAtTop) {
-                    showHadith(book, previousNumber);
-                    return true;
-                }
-                if (deltaY > 0 && nextNumber >= 0 && startedAtBottom && stayedAtBottom) {
-                    showHadith(book, nextNumber);
-                    return true;
-                }
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                hideArrow();
+                trackingHorizontal = false;
             }
-            return false;
-        });
+            return handled;
+        }
+
+        private boolean hasDestination(float dx) {
+            return dx > 0 ? canPrevious : dx < 0 && canNext;
+        }
+
+        private void updateArrow(float dx) {
+            if (arrow == null || Math.abs(dx) < touchSlop || !hasDestination(dx)) {
+                hideArrow();
+                return;
+            }
+            arrow.setText(dx > 0 ? "→" : "←");
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                    Math.round(68f * getResources().getDisplayMetrics().density),
+                    Math.round(68f * getResources().getDisplayMetrics().density),
+                    Gravity.CENTER_VERTICAL | (dx > 0 ? Gravity.RIGHT : Gravity.LEFT));
+            if (dx > 0) {
+                params.rightMargin = arrowInset;
+            } else {
+                params.leftMargin = arrowInset;
+            }
+            arrow.setLayoutParams(params);
+            arrow.setVisibility(View.VISIBLE);
+        }
+
+        private void hideArrow() {
+            if (arrow != null) {
+                arrow.setVisibility(View.GONE);
+            }
+        }
     }
 
     private void startHadithDownload(HadithBook book) {
